@@ -1,7 +1,14 @@
 import { useState, useRef, useEffect } from 'react';
 import { useUploadQueueStore } from './store/uploadQueueStore';
-import type { QueueFileInput } from './types/file.type';
-import { readAllDirectoryEntries } from './utils/file.utils';
+import {
+  extractDroppedFiles,
+  normalizeFileSelection,
+} from './utils/file.utils';
+import {
+  formatDuration,
+  formatSpeed,
+  formatStatus,
+} from './utils/format.utils';
 
 /* 
 여러 개의 파일을 순차적으로 업로드하는 업로드 큐 시스템(UI + 로직)을 구현합니다.
@@ -14,9 +21,9 @@ import { readAllDirectoryEntries } from './utils/file.utils';
 -상태 종류: pending, uploading, paused, completed, failed, cancelled
 
 업로드처리
--한 번에 하나씩 순차 업로드
--진행률, 속도(MB/s), 예상 시간 표시
--자동으로 다음 파일 업로드
+-한 번에 하나씩 순차 업로드 ✅
+-진행률, 속도(MB/s), 예상 시간 표시 ✅
+-자동으로 다음 파일 업로드 ✅
 -개별 취소 & 전체 취소
 -개별 일시정지 / 재개
 -네트워크 오류 발생 시 자동 재시도(최대 3회)
@@ -30,18 +37,20 @@ function App() {
   const items = useUploadQueueStore((state) => state.items);
   const enqueueFiles = useUploadQueueStore((state) => state.enqueueFiles);
 
+  const pendingCount = items.filter((item) => item.status === 'pending').length;
+  const uploadingCount = items.filter(
+    (item) => item.status === 'uploading',
+  ).length;
+  const completedCount = items.filter(
+    (item) => item.status === 'completed',
+  ).length;
+  const failedCount = items.filter((item) => item.status === 'failed').length;
+
   useEffect(() => {
+    // 폴더 선택을 위한 input 속성 설정
     folderInputRef.current?.setAttribute('webkitdirectory', '');
     folderInputRef.current?.setAttribute('directory', '');
   }, []);
-
-  const normalizeFileSelection = (files: FileList | File[]) =>
-    Array.from(files).map((file) => {
-      return {
-        file,
-        sourcePath: file.webkitRelativePath || file.name,
-      };
-    });
 
   const onFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
@@ -51,72 +60,6 @@ function App() {
 
     enqueueFiles(normalizeFileSelection(files));
     event.target.value = '';
-  };
-
-  const readFileEntry = (
-    entry: FileSystemFileEntry,
-  ): Promise<QueueFileInput[]> => {
-    return new Promise((resolve, reject) => {
-      entry.file(
-        (file) => {
-          resolve([
-            {
-              file,
-              sourcePath: entry.fullPath.replace(/^\//, ''),
-            },
-          ]);
-        },
-        (error) => reject(error),
-      );
-    });
-  };
-
-  const readDirectoryEntry = async (entry: FileSystemDirectoryEntry) => {
-    const children = await readAllDirectoryEntries(entry.createReader());
-    const collected = await Promise.all(children.map(processEntry));
-    return collected.flat();
-  };
-
-  const processEntry = async (
-    entry: FileSystemEntry,
-  ): Promise<QueueFileInput[]> => {
-    if (entry.isFile) {
-      return readFileEntry(entry as FileSystemFileEntry);
-    }
-
-    return readDirectoryEntry(entry as FileSystemDirectoryEntry);
-  };
-
-  const extractDroppedFiles = async (items: DataTransferItemList | null) => {
-    if (!items || items.length === 0) {
-      alert('파일이 없습니다. 다시 시도해주세요.');
-      return [];
-    }
-
-    const collected = await Promise.all(
-      Array.from(items).map(async (item) => {
-        const entry = item.webkitGetAsEntry?.();
-        if (entry) {
-          return processEntry(entry);
-        }
-
-        // webkitGetAsEntry 지원하지 않는 브라우저 대응
-        const file = item.getAsFile();
-        if (!file) {
-          return [];
-        }
-
-        return [
-          {
-            file,
-            sourcePath: file.name,
-          },
-        ];
-      }),
-    );
-
-    const flattened = collected.flat();
-    return flattened.length > 0 ? flattened : [];
   };
 
   const onDrop = async (event: React.DragEvent<HTMLElement>) => {
@@ -143,15 +86,19 @@ function App() {
             <span>전체 파일</span>
           </article>
           <article>
-            <strong>0{/* 파일 갯수 */}</strong>
+            <strong>{uploadingCount}</strong>
             <span>진행 중</span>
           </article>
           <article>
-            <strong>0{/* 파일 갯수 */}</strong>
+            <strong>{completedCount}</strong>
             <span>완료</span>
           </article>
           <article>
-            <strong>0{/* 파일 갯수 */}</strong>
+            <strong>{pendingCount}</strong>
+            <span>대기 중</span>
+          </article>
+          <article>
+            <strong>{failedCount}</strong>
             <span>실패</span>
           </article>
         </div>
@@ -193,6 +140,7 @@ function App() {
           >
             폴더 선택
           </button>
+          {/* TODO: */}
           <button type='button' className='cancel'>
             전체 취소
           </button>
@@ -217,10 +165,48 @@ function App() {
       {/* 대기열 표시 */}
       <section className='section'>
         <h2>대기 목록</h2>
+        <article>
+          {items
+            .filter((item) => item.status === 'pending')
+            .map((item) => (
+              <div key={item.id}>
+                <span>{item.file.name}</span>
+                <span>{item.status}</span>
+              </div>
+            ))}
+        </article>
       </section>
 
       <section className='section'>
         <h2>업로드 목록</h2>
+        <article className='mt-4 flex flex-col gap-2'>
+          {items.length === 0 ? (
+            <div>업로드한 내역이 없습니다.</div>
+          ) : (
+            items.map((item) => (
+              <div key={item.id} className={`queue-item`}>
+                <div className='flex items-center gap-3'>
+                  <span className='name'>{item.file.name}</span>
+                  <span className={`status-badge badge-${item.status}`}>
+                    {formatStatus(item.status)}
+                  </span>
+                </div>
+                <span className='path'>경로 : {item.sourcePath}</span>
+
+                <div className='metadata flex items-center gap-3'>
+                  <span>진행률 : {item.progress}%</span>
+                  <span>
+                    속도 :{' '}
+                    {item.status === 'uploading'
+                      ? formatSpeed(item.speedMbps)
+                      : '--'}
+                  </span>
+                  <span>예상 시간 : {formatDuration(item.etaSeconds)}</span>
+                </div>
+              </div>
+            ))
+          )}
+        </article>
       </section>
     </main>
   );

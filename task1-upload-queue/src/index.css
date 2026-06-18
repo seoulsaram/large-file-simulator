@@ -142,3 +142,57 @@ code {
   border: 2px solid rgb(237, 197, 97);
   background: #ebebeb;
 }
+
+.queue-item {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+
+  .name {
+    font-weight: 600;
+  }
+  .path,
+  .metadata {
+    font-size: 14px;
+    color: #555;
+  }
+}
+
+.status-badge {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.badge-pending {
+  background: rgba(154, 188, 194, 0.12);
+  color: #7aabb5;
+}
+
+.badge-uploading {
+  background: rgba(255, 163, 117, 0.14);
+  color: #ad7a57;
+}
+
+.badge-paused {
+  background: rgba(255, 210, 125, 0.15);
+  color: #b9984f;
+}
+
+.badge-completed {
+  background: rgba(102, 224, 163, 0.16);
+  color: #5bb786;
+}
+
+.badge-failed,
+.badge-cancelled {
+  background: rgba(194, 72, 72, 0.16);
+  color: #c97575;
+}
