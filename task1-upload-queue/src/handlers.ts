@@ -1,16 +1,6 @@
 import { delay, http, HttpResponse } from 'msw';
 import type { UploadProfile, UploadSession } from './types/upload-session.type';
 
-/* TODO: */
-// DELETE /api/upload/:id
-//   Response: { success: boolean }
-
-// POST /api/upload/:id/pause
-//   Response: { success: boolean, status: 'paused' }
-
-// POST /api/upload/:id/resume
-//   Response: { success: boolean, status: 'uploading' }
-
 interface MockUploadSession extends UploadSession, UploadProfile {}
 const sessions = new Map<string, MockUploadSession>();
 
@@ -21,6 +11,12 @@ const createProfile = () => ({
       ? Number((0.25 + Math.random() * 0.55).toFixed(2))
       : null,
 });
+
+const sessionNotFound = () =>
+  HttpResponse.json(
+    { message: '업로드 세션을 찾을 수 없습니다.' },
+    { status: 404 },
+  );
 
 const buildPayload = (session: MockUploadSession): UploadSession => ({
   id: session.id,
@@ -64,5 +60,40 @@ export const handlers = [
     }
 
     return HttpResponse.json(buildPayload(session), { headers });
+  }),
+
+  http.post('/api/upload/:id/pause', async ({ params }) => {
+    const session = sessions.get(String(params.id));
+    if (!session) {
+      return sessionNotFound();
+    }
+
+    session.status = 'paused';
+    await delay(90);
+
+    return HttpResponse.json({ success: true, status: 'paused' });
+  }),
+
+  http.post('/api/upload/:id/resume', async ({ params }) => {
+    const session = sessions.get(String(params.id));
+    if (!session) {
+      return sessionNotFound();
+    }
+
+    session.status = 'uploading';
+    await delay(90);
+
+    return HttpResponse.json({ success: true, status: 'uploading' });
+  }),
+
+  http.delete('/api/upload/:id', async ({ params }) => {
+    const session = sessions.get(String(params.id));
+    if (!session) {
+      return sessionNotFound();
+    }
+
+    session.status = 'failed';
+    await delay(80);
+    return HttpResponse.json({ success: true });
   }),
 ];

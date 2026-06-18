@@ -4,16 +4,21 @@ import { uploadApi } from '../apis/upload.api';
 import type { UploadControl } from '../types/upload-session.type';
 
 const MB = 1024 * 1024;
-const TICK_MS = 250;
+const TICK_MS = 2500;
+const MAX_AUTO_RETRIES = 3;
 
 interface UploadQueueState {
   items: UploadQueueItem[];
   activeUploadId?: string;
   enqueueFiles: (files: QueueFileInput[]) => void;
+  pauseItem: (id: string) => void;
+  resumeItem: (id: string) => void;
+  cancelItem: (id: string) => Promise<void>;
+  cancelAll: () => Promise<void>;
+  retryItem: (id: string) => void;
 }
 
-const wait = (ms: number) =>
-  new Promise((resolve) => window.setTimeout(resolve, ms));
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const controls = new Map<string, UploadControl>();
 
@@ -48,14 +53,6 @@ const clearActiveUpload = (id: string) => {
 };
 
 const startNextUpload = () => {
-  /* 서버 업로드 로직
-  -한 번에 한 파일
-  -진행률, 속도(MB/s), 예상 시간 표시
-  -상태 업데이트
-  -자동으로 다음 파일 업로드
-  -실패 시 최대 3회 재시도
-  */
-
   const nextId = getNextPendingItemId();
   if (!nextId) return;
 
@@ -79,6 +76,61 @@ const getNextPendingItemId = (): string | undefined => {
   return pendingItem?.id;
 };
 
+const failUpload = async (id: string, message: string) => {
+  const state = useUploadQueueStore.getState();
+  const item = state.items.find((entry) => entry.id === id);
+  if (!item) {
+    clearActiveUpload(id);
+    return;
+  }
+
+  const nextRetryCount = item.autoRetryCount + 1;
+  if (nextRetryCount <= MAX_AUTO_RETRIES) {
+    const backoffSeconds = 2 ** (nextRetryCount - 1);
+
+    updateItem(id, (current) => ({
+      ...current,
+      status: 'pending',
+      progress: 0,
+      uploadedBytes: 0,
+      speedMbps: 0,
+      etaSeconds: null,
+      autoRetryCount: nextRetryCount,
+      serverId: undefined,
+      failAtRatio: null,
+      errorMessage: `${message} ${backoffSeconds}초 후 재시도합니다. (${nextRetryCount}/${MAX_AUTO_RETRIES})`,
+    }));
+
+    await wait(backoffSeconds * 1000);
+
+    const latest = useUploadQueueStore
+      .getState()
+      .items.find((entry) => entry.id === id);
+    if (!latest || latest.status !== 'pending') {
+      clearActiveUpload(id);
+      startNextUpload();
+      return;
+    }
+
+    void runUpload(id);
+    return;
+  }
+
+  updateItem(id, (current) => ({
+    ...current,
+    status: 'failed',
+    progress: 0,
+    uploadedBytes: 0,
+    speedMbps: 0,
+    etaSeconds: null,
+    serverId: undefined,
+    failAtRatio: null,
+    errorMessage: `${message} 자동 재시도 한도를 초과했습니다.`,
+  }));
+
+  finalizeUpload(id);
+};
+
 const runUpload = async (id: string) => {
   const state = useUploadQueueStore.getState();
   const item = state.items.find((entry) => entry.id === id);
@@ -98,7 +150,7 @@ const runUpload = async (id: string) => {
     let nextFailAtRatio = item.failAtRatio;
 
     if (item.serverId) {
-      /* TODO: 다운로드 재개 */
+      await uploadApi.resumeUpload(item.serverId);
     } else {
       const started = await uploadApi.startUpload(item.file);
       nextServerId = started.session.id;
@@ -118,8 +170,11 @@ const runUpload = async (id: string) => {
 
     await simulateUpload(id);
   } catch (error) {
-    console.error('업로드 중 오류 발생:', error);
-    /* TODO: 업로드 실패 처리 */
+    const message =
+      error instanceof Error
+        ? error.message
+        : '알 수 없는 업로드 오류가 발생했습니다.';
+    await failUpload(id, message);
   }
 };
 
@@ -135,11 +190,41 @@ const simulateUpload = async (id: string) => {
     }
 
     if (control.cancelRequested) {
-      /* TODO: */
+      updateItem(id, (current) => ({
+        ...current,
+        status: 'cancelled',
+        speedMbps: 0,
+        etaSeconds: null,
+        errorMessage: undefined,
+      }));
+
+      if (item.serverId) {
+        try {
+          await uploadApi.cancelUpload(item.serverId);
+        } catch {
+          /*  */
+        }
+      }
+
+      finalizeUpload(id);
+      return;
     }
 
     if (control.pauseRequested) {
-      /* TODO: */
+      if (item.serverId) {
+        await uploadApi.pauseUpload(item.serverId);
+      }
+
+      updateItem(id, (current) => ({
+        ...current,
+        status: 'paused',
+        speedMbps: 0,
+        etaSeconds: null,
+        errorMessage: undefined,
+      }));
+
+      finalizeUpload(id);
+      return;
     }
 
     if (item.uploadedBytes >= item.file.size) {
@@ -226,6 +311,131 @@ export const useUploadQueueStore = create<UploadQueueState>((set) => ({
 
     set((state) => ({
       items: [...state.items, ...queueItems],
+    }));
+
+    startNextUpload();
+  },
+  pauseItem: (id) => {
+    const item = useUploadQueueStore
+      .getState()
+      .items.find((entry) => entry.id === id);
+    if (!item) {
+      return;
+    }
+
+    if (item.status === 'pending') {
+      updateItem(id, (current) => ({
+        ...current,
+        status: 'paused',
+        errorMessage: undefined,
+      }));
+
+      if (useUploadQueueStore.getState().activeUploadId === id) {
+        clearActiveUpload(id);
+        startNextUpload();
+      }
+
+      return;
+    }
+
+    const control = ensureControl(id);
+    control.pauseRequested = true;
+  },
+
+  resumeItem: (id) => {
+    updateItem(id, (current) => ({
+      ...current,
+      status: 'pending',
+      speedMbps: 0,
+      etaSeconds: null,
+      errorMessage: undefined,
+    }));
+
+    startNextUpload();
+  },
+
+  cancelItem: async (id) => {
+    const state = useUploadQueueStore.getState();
+    const target = state.items.find((item) => item.id === id);
+    if (!target) {
+      return;
+    }
+
+    const control = ensureControl(id);
+    control.cancelRequested = true;
+
+    if (target.status !== 'uploading') {
+      updateItem(id, (current) => ({
+        ...current,
+        status: 'cancelled',
+        speedMbps: 0,
+        etaSeconds: null,
+        errorMessage: undefined,
+      }));
+
+      if (target.serverId) {
+        try {
+          await uploadApi.cancelUpload(target.serverId);
+        } catch {
+          /*  */
+        }
+      }
+
+      if (useUploadQueueStore.getState().activeUploadId === id) {
+        clearActiveUpload(id);
+      }
+
+      startNextUpload();
+    }
+  },
+
+  cancelAll: async () => {
+    const state = useUploadQueueStore.getState();
+
+    state.items.forEach((item) => {
+      if (item.status === 'completed' || item.status === 'cancelled') {
+        return;
+      }
+
+      const control = ensureControl(item.id);
+      control.cancelRequested = true;
+    });
+
+    set((current) => ({
+      activeUploadId: undefined,
+      items: current.items.map((item) =>
+        item.status === 'completed' || item.status === 'cancelled'
+          ? item
+          : {
+              ...item,
+              status: 'cancelled',
+              speedMbps: 0,
+              etaSeconds: null,
+              errorMessage: undefined,
+            },
+      ),
+    }));
+
+    await Promise.allSettled(
+      state.items
+        .filter((item) => item.serverId)
+        .map((item) => uploadApi.cancelUpload(item.serverId!)),
+    );
+  },
+
+  retryItem: (id) => {
+    updateItem(id, (current) => ({
+      ...current,
+      status: 'pending',
+      progress: 0,
+      uploadedBytes: 0,
+      speedMbps: 0,
+      etaSeconds: null,
+      autoRetryCount: 0,
+      totalAttempts: 0,
+      serverId: undefined,
+      failAtRatio: null,
+      errorMessage: undefined,
     }));
 
     startNextUpload();

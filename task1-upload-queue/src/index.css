@@ -196,3 +196,37 @@ code {
   background: rgba(194, 72, 72, 0.16);
   color: #c97575;
 }
+
+.queue-item-actions {
+  display: flex;
+  gap: 8px;
+
+  button {
+    padding: 4px 8px;
+    border: none;
+    border-radius: 4px;
+    font-weight: 500;
+    font-size: 14px;
+  }
+
+  .stop {
+    background: rgb(255, 210, 125);
+  }
+  .resume {
+    background: rgb(102, 178, 255);
+    color: white;
+  }
+  .retry {
+    background: rgb(102, 224, 163);
+    color: white;
+  }
+  .cancel {
+    background: var(--color-alert);
+    color: white;
+  }
+
+  .error-message {
+    color: var(--color-alert);
+    font-size: 14px;
+  }
+}

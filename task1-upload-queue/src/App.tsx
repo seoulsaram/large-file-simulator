@@ -14,19 +14,8 @@ import {
 여러 개의 파일을 순차적으로 업로드하는 업로드 큐 시스템(UI + 로직)을 구현합니다.
 
 요구사항
--여러 파일 선택 가능 ✅
--드래그앤 드롭으로 파일 업로드 가능 ✅
--폴더 업로드 처리 가능 (폴더 내 파일을 모두 대기열에 추가) ✅
 -대기열 UI 표시 (이름, 크기, 상태)
--상태 종류: pending, uploading, paused, completed, failed, cancelled
-
-업로드처리
--한 번에 하나씩 순차 업로드 ✅
--진행률, 속도(MB/s), 예상 시간 표시 ✅
--자동으로 다음 파일 업로드 ✅
--개별 취소 & 전체 취소
--개별 일시정지 / 재개
--네트워크 오류 발생 시 자동 재시도(최대 3회)
+- 진행률, 속도, 예상시간 표시
 
 */
 function App() {
@@ -36,6 +25,11 @@ function App() {
 
   const items = useUploadQueueStore((state) => state.items);
   const enqueueFiles = useUploadQueueStore((state) => state.enqueueFiles);
+  const pauseItem = useUploadQueueStore((state) => state.pauseItem);
+  const resumeItem = useUploadQueueStore((state) => state.resumeItem);
+  const cancelItem = useUploadQueueStore((state) => state.cancelItem);
+  const cancelAll = useUploadQueueStore((state) => state.cancelAll);
+  const retryItem = useUploadQueueStore((state) => state.retryItem);
 
   const pendingCount = items.filter((item) => item.status === 'pending').length;
   const uploadingCount = items.filter(
@@ -140,8 +134,11 @@ function App() {
           >
             폴더 선택
           </button>
-          {/* TODO: */}
-          <button type='button' className='cancel'>
+          <button
+            type='button'
+            className='cancel'
+            onClick={() => void cancelAll()}
+          >
             전체 취소
           </button>
         </div>
@@ -185,7 +182,7 @@ function App() {
           ) : (
             items.map((item) => (
               <div key={item.id} className={`queue-item`}>
-                <div className='flex items-center gap-3'>
+                <div className='flex items-center gap-3 flex-wrap'>
                   <span className='name'>{item.file.name}</span>
                   <span className={`status-badge badge-${item.status}`}>
                     {formatStatus(item.status)}
@@ -203,6 +200,50 @@ function App() {
                   </span>
                   <span>예상 시간 : {formatDuration(item.etaSeconds)}</span>
                 </div>
+
+                <div className='queue-item-actions'>
+                  {item.status === 'pending' || item.status === 'uploading' ? (
+                    <button
+                      type='button'
+                      className='stop'
+                      onClick={() => pauseItem(item.id)}
+                    >
+                      일시정지
+                    </button>
+                  ) : null}
+                  {item.status === 'paused' ? (
+                    <button
+                      type='button'
+                      className='resume'
+                      onClick={() => resumeItem(item.id)}
+                    >
+                      재개
+                    </button>
+                  ) : null}
+                  {item.status === 'failed' ? (
+                    <button
+                      type='button'
+                      className='retry'
+                      onClick={() => void retryItem(item.id)}
+                    >
+                      수동 재시도
+                    </button>
+                  ) : null}
+                  {item.status !== 'completed' &&
+                  item.status !== 'cancelled' ? (
+                    <button
+                      type='button'
+                      className='cancel'
+                      onClick={() => void cancelItem(item.id)}
+                    >
+                      취소
+                    </button>
+                  ) : null}
+                </div>
+
+                {item.errorMessage ? (
+                  <div className='error-message'>{item.errorMessage}</div>
+                ) : null}
               </div>
             ))
           )}

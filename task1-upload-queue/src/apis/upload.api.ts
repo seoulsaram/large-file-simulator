@@ -47,11 +47,6 @@ const readOptionalNumberHeader = (response: Response, key: string) => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-/* TODO:
--pause
--resume
--cancel
-*/
 export const uploadApi = {
   async startUpload(file: File): Promise<UploadStartResult> {
     const body = new FormData();
@@ -76,5 +71,29 @@ export const uploadApi = {
         failAtRatio: readOptionalNumberHeader(response, 'x-fail-at-ratio'),
       },
     };
+  },
+
+  async pauseUpload(id: string) {
+    const response = await fetch(`/api/upload/${id}/pause`, {
+      method: 'POST',
+    });
+
+    await ensureOk(response);
+  },
+
+  async resumeUpload(id: string) {
+    const response = await fetch(`/api/upload/${id}/resume`, {
+      method: 'POST',
+    });
+
+    await ensureOk(response);
+  },
+
+  async cancelUpload(id: string) {
+    const response = await fetch(`/api/upload/${id}`, {
+      method: 'DELETE',
+    });
+
+    await ensureOk(response);
   },
 };
