@@ -4,7 +4,7 @@ import { uploadApi } from '../apis/upload.api';
 import type { UploadControl } from '../types/upload-session.type';
 
 const MB = 1024 * 1024;
-const TICK_MS = 2500;
+const TICK_MS = 200;
 const MAX_AUTO_RETRIES = 3;
 
 interface UploadQueueState {
@@ -233,8 +233,7 @@ const simulateUpload = async (id: string) => {
         status: 'completed',
         progress: 100,
         uploadedBytes: current.file.size,
-        speedMbps: 0,
-        etaSeconds: 0,
+        etaSeconds: null,
         errorMessage: undefined,
       }));
 
