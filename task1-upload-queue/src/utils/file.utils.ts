@@ -94,3 +94,8 @@ export const extractDroppedFiles = async (
   const flattened = collected.flat();
   return flattened.length > 0 ? flattened : [];
 };
+
+export const createMockFile = (sizeMb: number, name: string) =>
+  new File([new ArrayBuffer(sizeMb * 1024 * 1024)], name, {
+    type: 'application/octet-stream',
+  });

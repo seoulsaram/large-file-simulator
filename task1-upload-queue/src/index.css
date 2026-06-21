@@ -133,6 +133,10 @@ code {
     background: rgb(102, 178, 255);
     color: white;
   }
+  .sample-select {
+    background: rgb(115, 115, 116);
+    color: white;
+  }
   .cancel {
     background: var(--color-alert);
     color: white;

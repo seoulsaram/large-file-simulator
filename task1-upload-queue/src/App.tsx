@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useUploadQueueStore } from './store/uploadQueueStore';
 import {
+  createMockFile,
   extractDroppedFiles,
   normalizeFileSelection,
 } from './utils/file.utils';
@@ -10,14 +11,13 @@ import {
   formatStatus,
 } from './utils/format.utils';
 
-/* 
-여러 개의 파일을 순차적으로 업로드하는 업로드 큐 시스템(UI + 로직)을 구현합니다.
+const mockFiles = [
+  createMockFile(1, 'sample-1mb.bin'),
+  createMockFile(10, 'sample-10mb.bin'),
+  createMockFile(25, 'sample-25mb.bin'),
+  createMockFile(50, 'sample-50mb.bin'),
+];
 
-요구사항
--대기열 UI 표시 (이름, 크기, 상태)
-- 진행률, 속도, 예상시간 표시
-
-*/
 function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -136,6 +136,13 @@ function App() {
           </button>
           <button
             type='button'
+            className='sample-select'
+            onClick={() => enqueueFiles(normalizeFileSelection(mockFiles))}
+          >
+            샘플 파일 추가
+          </button>
+          <button
+            type='button'
             className='cancel'
             onClick={() => void cancelAll()}
           >
@@ -159,21 +166,6 @@ function App() {
         />
       </section>
 
-      {/* 대기열 표시 */}
-      <section className='section'>
-        <h2>대기 목록</h2>
-        <article>
-          {items
-            .filter((item) => item.status === 'pending')
-            .map((item) => (
-              <div key={item.id}>
-                <span>{item.file.name}</span>
-                <span>{item.status}</span>
-              </div>
-            ))}
-        </article>
-      </section>
-
       <section className='section'>
         <h2>업로드 목록</h2>
         <article className='mt-4 flex flex-col gap-2'>
@@ -192,12 +184,7 @@ function App() {
 
                 <div className='metadata flex items-center gap-3'>
                   <span>진행률 : {item.progress}%</span>
-                  <span>
-                    속도 :{' '}
-                    {item.status === 'uploading'
-                      ? formatSpeed(item.speedMbps)
-                      : '--'}
-                  </span>
+                  <span>속도 : {formatSpeed(item.speedMbps)}</span>
                   <span>예상 시간 : {formatDuration(item.etaSeconds)}</span>
                 </div>
 
