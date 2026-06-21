@@ -1,3 +1,6 @@
+![screenshot](public/screenshot.png)
+
+
 # Task 1: 멀티 파일 업로드 큐 시스템
 
 React + TypeScript + Zustand + MSW 기반으로 구현한 업로드 큐 웹페이지입니다.
