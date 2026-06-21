@@ -1,11 +1,15 @@
 import { create } from 'zustand';
 import type { QueueFileInput, UploadQueueItem } from '../types/file.type';
 import { uploadApi } from '../apis/upload.api';
-import type { UploadControl } from '../types/upload-session.type';
+import type {
+  UploadControl,
+  UploadStatusSnapshot,
+} from '../types/upload-session.type';
 
 const MB = 1024 * 1024;
-const TICK_MS = 200;
 const MAX_AUTO_RETRIES = 3;
+const CHUNK_MAX_RETRIES = 4;
+const CHUNK_BACKOFF_BASE_MS = 400;
 
 interface UploadQueueState {
   items: UploadQueueItem[];
@@ -52,17 +56,42 @@ const clearActiveUpload = (id: string) => {
   );
 };
 
+const applySnapshot = (
+  id: string,
+  snapshot: UploadStatusSnapshot,
+  speedMbps: number,
+  errorMessage?: string,
+) => {
+  updateItem(id, (current) => {
+    const remainingBytes = Math.max(
+      0,
+      snapshot.fileSize - snapshot.uploadedBytes,
+    );
+    const etaSeconds = speedMbps > 0 ? remainingBytes / (speedMbps * MB) : null;
+
+    return {
+      ...current,
+      serverId: snapshot.id,
+      status: snapshot.status,
+      progress: snapshot.progress,
+      uploadedBytes: snapshot.uploadedBytes,
+      speedMbps,
+      etaSeconds,
+      errorMessage,
+    };
+  });
+};
+
 const startNextUpload = () => {
   const nextId = getNextPendingItemId();
   if (!nextId) return;
 
-  runUpload(nextId);
+  void runUpload(nextId);
 };
 
 const getNextPendingItemId = (): string | undefined => {
   const state = useUploadQueueStore.getState();
 
-  // 이미 업로드 중인 파일이 있으면 다음 파일을 가져오지 않음
   if (state.activeUploadId) {
     return undefined;
   }
@@ -71,9 +100,8 @@ const getNextPendingItemId = (): string | undefined => {
 
   if (!pendingItem) return undefined;
 
-  // 업로드 시작하는 파일의 ID를 activeUploadId로 설정
-  useUploadQueueStore.setState({ activeUploadId: pendingItem?.id });
-  return pendingItem?.id;
+  useUploadQueueStore.setState({ activeUploadId: pendingItem.id });
+  return pendingItem.id;
 };
 
 const failUpload = async (id: string, message: string) => {
@@ -91,13 +119,9 @@ const failUpload = async (id: string, message: string) => {
     updateItem(id, (current) => ({
       ...current,
       status: 'pending',
-      progress: 0,
-      uploadedBytes: 0,
       speedMbps: 0,
       etaSeconds: null,
       autoRetryCount: nextRetryCount,
-      serverId: undefined,
-      failAtRatio: null,
       errorMessage: `${message} ${backoffSeconds}초 후 재시도합니다. (${nextRetryCount}/${MAX_AUTO_RETRIES})`,
     }));
 
@@ -119,16 +143,137 @@ const failUpload = async (id: string, message: string) => {
   updateItem(id, (current) => ({
     ...current,
     status: 'failed',
-    progress: 0,
-    uploadedBytes: 0,
     speedMbps: 0,
     etaSeconds: null,
-    serverId: undefined,
-    failAtRatio: null,
     errorMessage: `${message} 자동 재시도 한도를 초과했습니다.`,
   }));
 
   finalizeUpload(id);
+};
+
+const uploadChunkWithRetry = async (
+  id: string,
+  serverId: string,
+  chunkIndex: number,
+  chunk: Blob,
+): Promise<number> => {
+  for (let attempt = 1; attempt <= CHUNK_MAX_RETRIES; attempt += 1) {
+    try {
+      const startedAt = Date.now();
+      await uploadApi.uploadChunk(serverId, chunkIndex, chunk);
+      const elapsedSeconds = Math.max(0.001, (Date.now() - startedAt) / 1000);
+      return chunk.size / elapsedSeconds / MB;
+    } catch (error) {
+      if (attempt === CHUNK_MAX_RETRIES) {
+        throw error;
+      }
+
+      const backoffMs = CHUNK_BACKOFF_BASE_MS * 2 ** (attempt - 1);
+      updateItem(id, (current) => ({
+        ...current,
+        errorMessage: `청크 #${chunkIndex} 업로드 실패. ${Math.round(backoffMs / 1000)}초 후 재시도합니다.`,
+      }));
+      await wait(backoffMs);
+    }
+  }
+
+  throw new Error('청크 업로드 재시도가 모두 실패했습니다.');
+};
+
+const uploadRemainingChunks = async (id: string, serverId: string) => {
+  while (true) {
+    const state = useUploadQueueStore.getState();
+    const item = state.items.find((entry) => entry.id === id);
+    const control = ensureControl(id);
+
+    if (!item) {
+      finalizeUpload(id);
+      return;
+    }
+
+    if (control.cancelRequested) {
+      try {
+        await uploadApi.cancelUpload(serverId);
+      } catch {
+        /*  */
+      }
+
+      updateItem(id, (current) => ({
+        ...current,
+        status: 'cancelled',
+        speedMbps: 0,
+        etaSeconds: null,
+        errorMessage: undefined,
+      }));
+
+      finalizeUpload(id);
+      return;
+    }
+
+    if (control.pauseRequested) {
+      await uploadApi.pauseUpload(serverId);
+
+      updateItem(id, (current) => ({
+        ...current,
+        status: 'paused',
+        speedMbps: 0,
+        etaSeconds: null,
+        errorMessage: undefined,
+      }));
+
+      finalizeUpload(id);
+      return;
+    }
+
+    const snapshot = await uploadApi.getUploadStatus(serverId);
+    applySnapshot(id, snapshot, item.speedMbps, undefined);
+
+    if (snapshot.status === 'completed') {
+      updateItem(id, (current) => ({
+        ...current,
+        status: 'completed',
+        progress: 100,
+        uploadedBytes: current.file.size,
+        speedMbps: 0,
+        etaSeconds: 0,
+        errorMessage: undefined,
+      }));
+      finalizeUpload(id);
+      return;
+    }
+
+    const uploadedSet = new Set(snapshot.uploadedChunkIndices);
+    const nextChunkIndex = Array.from(
+      { length: snapshot.totalChunks },
+      (_, idx) => idx,
+    ).find((idx) => !uploadedSet.has(idx));
+
+    if (nextChunkIndex === undefined) {
+      updateItem(id, (current) => ({
+        ...current,
+        status: 'completed',
+        progress: 100,
+        uploadedBytes: current.file.size,
+        speedMbps: 0,
+        etaSeconds: 0,
+      }));
+      finalizeUpload(id);
+      return;
+    }
+
+    const start = nextChunkIndex * snapshot.chunkSize;
+    const end = Math.min(item.file.size, start + snapshot.chunkSize);
+    const chunk = item.file.slice(start, end);
+
+    const speedMbps = await uploadChunkWithRetry(
+      id,
+      serverId,
+      nextChunkIndex,
+      chunk,
+    );
+    const refreshed = await uploadApi.getUploadStatus(serverId);
+    applySnapshot(id, refreshed, speedMbps, undefined);
+  }
 };
 
 const runUpload = async (id: string) => {
@@ -145,141 +290,42 @@ const runUpload = async (id: string) => {
   control.cancelRequested = false;
 
   try {
-    let nextServerId = item.serverId;
-    let nextBaseDelay = item.baseDelayMsPerMb;
-    let nextFailAtRatio = item.failAtRatio;
+    let serverId = item.serverId;
 
-    if (item.serverId) {
-      await uploadApi.resumeUpload(item.serverId);
+    if (serverId) {
+      await uploadApi.resumeUpload(serverId);
     } else {
       const started = await uploadApi.startUpload(item.file);
-      nextServerId = started.session.id;
-      nextBaseDelay = started.profile.baseDelayMsPerMb;
-      nextFailAtRatio = started.profile.failAtRatio;
+      serverId = started.session.id;
+
+      updateItem(id, (current) => ({
+        ...current,
+        baseDelayMsPerMb: started.profile.baseDelayMsPerMb,
+        failAtRatio: started.profile.failAtRatio,
+      }));
+    }
+
+    if (!serverId) {
+      throw new Error('업로드 세션을 생성하지 못했습니다.');
     }
 
     updateItem(id, (current) => ({
       ...current,
-      serverId: nextServerId,
-      baseDelayMsPerMb: nextBaseDelay,
-      failAtRatio: nextFailAtRatio,
+      serverId,
       totalAttempts: current.totalAttempts + 1,
       status: 'uploading',
+      speedMbps: 0,
+      etaSeconds: null,
       errorMessage: undefined,
     }));
 
-    await simulateUpload(id);
+    await uploadRemainingChunks(id, serverId);
   } catch (error) {
     const message =
       error instanceof Error
         ? error.message
         : '알 수 없는 업로드 오류가 발생했습니다.';
     await failUpload(id, message);
-  }
-};
-
-const simulateUpload = async (id: string) => {
-  while (true) {
-    const state = useUploadQueueStore.getState();
-    const item = state.items.find((entry) => entry.id === id);
-    const control = ensureControl(id);
-
-    if (!item) {
-      finalizeUpload(id);
-      return;
-    }
-
-    if (control.cancelRequested) {
-      updateItem(id, (current) => ({
-        ...current,
-        status: 'cancelled',
-        speedMbps: 0,
-        etaSeconds: null,
-        errorMessage: undefined,
-      }));
-
-      if (item.serverId) {
-        try {
-          await uploadApi.cancelUpload(item.serverId);
-        } catch {
-          /*  */
-        }
-      }
-
-      finalizeUpload(id);
-      return;
-    }
-
-    if (control.pauseRequested) {
-      if (item.serverId) {
-        await uploadApi.pauseUpload(item.serverId);
-      }
-
-      updateItem(id, (current) => ({
-        ...current,
-        status: 'paused',
-        speedMbps: 0,
-        etaSeconds: null,
-        errorMessage: undefined,
-      }));
-
-      finalizeUpload(id);
-      return;
-    }
-
-    if (item.uploadedBytes >= item.file.size) {
-      updateItem(id, (current) => ({
-        ...current,
-        status: 'completed',
-        progress: 100,
-        uploadedBytes: current.file.size,
-        etaSeconds: null,
-        errorMessage: undefined,
-      }));
-
-      finalizeUpload(id);
-      return;
-    }
-
-    await wait(TICK_MS);
-
-    const latest = useUploadQueueStore
-      .getState()
-      .items.find((entry) => entry.id === id);
-    if (!latest) {
-      finalizeUpload(id);
-      return;
-    }
-
-    const baseSpeedBytesPerSecond = (MB * 1000) / latest.baseDelayMsPerMb;
-    const speedFactor = 0.72 + Math.random() * 0.62;
-    const bytesPerSecond = baseSpeedBytesPerSecond * speedFactor;
-    const uploadedBytes = Math.min(
-      latest.file.size,
-      latest.uploadedBytes + (bytesPerSecond * TICK_MS) / 1000,
-    );
-    const nextProgress = Number(
-      ((uploadedBytes / latest.file.size) * 100).toFixed(1),
-    );
-
-    if (
-      latest.failAtRatio !== null &&
-      uploadedBytes / latest.file.size >= latest.failAtRatio
-    ) {
-      throw new Error('네트워크 오류가 발생했습니다.');
-    }
-
-    updateItem(id, (current) => ({
-      ...current,
-      status: 'uploading',
-      uploadedBytes,
-      progress: nextProgress,
-      speedMbps: bytesPerSecond / MB,
-      etaSeconds:
-        bytesPerSecond > 0
-          ? (current.file.size - uploadedBytes) / bytesPerSecond
-          : null,
-    }));
   }
 };
 
@@ -426,14 +472,10 @@ export const useUploadQueueStore = create<UploadQueueState>((set) => ({
     updateItem(id, (current) => ({
       ...current,
       status: 'pending',
-      progress: 0,
-      uploadedBytes: 0,
       speedMbps: 0,
       etaSeconds: null,
       autoRetryCount: 0,
       totalAttempts: 0,
-      serverId: undefined,
-      failAtRatio: null,
       errorMessage: undefined,
     }));
 

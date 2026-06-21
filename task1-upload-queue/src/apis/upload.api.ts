@@ -1,5 +1,7 @@
 import type {
+  UploadChunkResult,
   UploadProfile,
+  UploadStatusSnapshot,
   UploadSession,
 } from '../types/upload-session.type';
 
@@ -95,5 +97,32 @@ export const uploadApi = {
     });
 
     await ensureOk(response);
+  },
+
+  async getUploadStatus(id: string): Promise<UploadStatusSnapshot> {
+    const response = await fetch(`/api/upload/${id}/status`, {
+      method: 'GET',
+    });
+
+    await ensureOk(response);
+    return (await response.json()) as UploadStatusSnapshot;
+  },
+
+  async uploadChunk(
+    id: string,
+    chunkIndex: number,
+    chunk: Blob,
+  ): Promise<UploadChunkResult> {
+    const body = new FormData();
+    body.append('chunk', chunk);
+    body.append('chunkIndex', String(chunkIndex));
+
+    const response = await fetch(`/api/upload/${id}/chunks/${chunkIndex}`, {
+      method: 'PUT',
+      body,
+    });
+
+    await ensureOk(response);
+    return (await response.json()) as UploadChunkResult;
   },
 };
