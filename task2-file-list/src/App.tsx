@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import './App.css';
+import Board from './components/Board';
 import Sidebar from './components/Sidebar';
 import StatusBoard from './components/StatusBoard';
 import { generateMockFileSystem } from './utils/mockfileGenerator';
+import BreadCrumbNav from './components/BreadcrumbNav';
 
 function App() {
   // 1. 대용량 Mock 데이터 생성
@@ -23,6 +25,14 @@ function App() {
           currentFolderId={currentFolderId}
           onSelectFolder={setCurrentFolderId}
         />
+        <div className='content-area'>
+          <BreadCrumbNav
+            fileSystem={mockFileSystem}
+            currentFolderId={currentFolderId}
+            onSelectFolder={setCurrentFolderId}
+          />
+          <Board />
+        </div>
       </section>
     </main>
   );
