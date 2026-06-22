@@ -66,7 +66,7 @@ export const handlers = [
 
     // localStorage에 청크 업로드 상태 저장
     const savedState = JSON.parse(
-      localStorage.getItem(`upload_${uploadId}`) || '{}'
+      localStorage.getItem(`upload_${uploadId}`) || '{}',
     );
     savedState.chunks = savedState.chunks || {};
     savedState.chunks[chunkIndex] = { uploaded: true, timestamp: Date.now() };
@@ -78,7 +78,7 @@ export const handlers = [
   http.get('/api/upload/status/:uploadId', ({ params }) => {
     const savedState = localStorage.getItem(`upload_${params.uploadId}`);
     return HttpResponse.json(JSON.parse(savedState || '{}'));
-  })
+  }),
 ];
 ```
 
@@ -91,11 +91,9 @@ export const handlers = [
 ```typescript
 // Mock 파일 생성 함수
 const createMockFile = (sizeMB: number, name: string) => {
-  return new File(
-    [new ArrayBuffer(sizeMB * 1024 * 1024)],
-    name,
-    { type: 'application/octet-stream' }
-  );
+  return new File([new ArrayBuffer(sizeMB * 1024 * 1024)], name, {
+    type: 'application/octet-stream',
+  });
 };
 
 // 100MB 테스트 파일 생성
@@ -103,6 +101,7 @@ const testFile = createMockFile(100, 'large-file.bin');
 ```
 
 **권장 테스트 시나리오:**
+
 - 50MB 파일: 10개 청크 (기본 동작 확인)
 - 100MB 파일: 20개 청크 (병렬 업로드 확인)
 - 200MB 파일: 40개 청크 (새로고침 재개 확인)
