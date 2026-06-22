@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import './App.css';
 import type { MockUploadFile, UploadStatus } from './types';
 import {
@@ -7,8 +7,11 @@ import {
   summarizeUploads,
 } from './utils/mockfileGenerator';
 import { useUploadStore } from './store/upload.store';
+import { runAllTests } from './utils/testScenarios';
 
 function App() {
+  const [testRunning, setTestRunning] = useState(false);
+
   const files = useUploadStore((state) => state.files);
   const isSimulationRunning = useUploadStore(
     (state) => state.isSimulationRunning,
@@ -29,6 +32,15 @@ function App() {
   useEffect(() => {
     void resumePersistedUploads();
   }, [resumePersistedUploads]);
+
+  const handleRunTests = async (): Promise<void> => {
+    setTestRunning(true);
+    try {
+      await runAllTests();
+    } finally {
+      setTestRunning(false);
+    }
+  };
 
   const summary = useMemo(() => summarizeUploads(files), [files]);
 
@@ -106,6 +118,17 @@ function App() {
           type='button'
         >
           초기화
+        </button>
+        <button
+          className='control-btn'
+          onClick={() => {
+            void handleRunTests();
+          }}
+          disabled={testRunning}
+          type='button'
+          title='권장 테스트 시나리오 실행 (50MB, 100MB, 200MB) - 콘솔에서 결과 확인'
+        >
+          {testRunning ? '테스트 실행 중...' : '📋 테스트 시나리오'}
         </button>
       </section>
 
