@@ -81,6 +81,7 @@ export const generateMockFileSystem = (totalCount = 5050): FileSystemMap => {
 
   // 3. 파일 생성 (나머지 90% 채우기)
   const totalFiles = totalCount - totalFolders - 1; // 루트 제외
+  const createdFileIds: string[] = [];
   for (let i = 0; i < totalFiles; i++) {
     const id = `file_${currentIdCounter++}`;
     const parentId = getRandomElem(allFolderIds);
@@ -97,6 +98,7 @@ export const generateMockFileSystem = (totalCount = 5050): FileSystemMap => {
     };
 
     fileSystem[id] = fileNode;
+    createdFileIds.push(id);
 
     const parentNode = fileSystem[parentId];
     if (parentNode) {
@@ -104,6 +106,24 @@ export const generateMockFileSystem = (totalCount = 5050): FileSystemMap => {
         parentNode.childrenIds = [];
       }
       parentNode.childrenIds.push(id);
+    }
+  }
+
+  for (const fileId of createdFileIds) {
+    const node = fileSystem[fileId];
+    if (!node || node.type === 'folder' || node.size <= 0) {
+      continue;
+    }
+
+    let currentParentId = node.parentId;
+    while (currentParentId) {
+      const parentFolder = fileSystem[currentParentId];
+      if (!parentFolder) {
+        break;
+      }
+
+      parentFolder.size += node.size;
+      currentParentId = parentFolder.parentId;
     }
   }
 
