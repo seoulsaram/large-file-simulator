@@ -35,6 +35,18 @@
 .list-row-container.selected {
   background-color: #eff6ff !important;
   border-left: 4px solid #3b82f6;
+  outline: 1px solid #93c5fd;
+  outline-offset: -1px;
+}
+
+.list-row-container.drag-source {
+  opacity: 0.65;
+}
+
+.list-row-container.drop-target {
+  background-color: #dbeafe;
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
 }
 
 .list-cell-name {
@@ -100,7 +112,19 @@
 .grid-card.selected {
   background-color: #eff6ff !important;
   border-color: #3b82f6 !important;
-  box-shadow: 0 0 0 2px #93c5fd;
+  outline: 2px solid #93c5fd;
+  outline-offset: -2px;
+}
+
+.grid-card.drag-source {
+  opacity: 0.65;
+}
+
+.grid-card.drop-target {
+  background-color: #dbeafe;
+  border-color: #2563eb !important;
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
 }
 
 .grid-card-icon {

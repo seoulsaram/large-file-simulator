@@ -1,4 +1,10 @@
-import React, { useMemo, useState, useLayoutEffect, useRef } from 'react';
+import React, {
+  useMemo,
+  useState,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+} from 'react';
 import { FixedSizeList, type ListChildComponentProps } from 'react-window';
 import type { FileSystemMap } from '../types';
 import { flattenTree } from '../utils/treeHelper';
@@ -7,7 +13,10 @@ import './Sidebar.css';
 interface SidebarProps {
   fileSystem: FileSystemMap;
   currentFolderId: string;
+  selectedIds: string[];
+  setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
   onSelectFolder: (id: string) => void;
+  onMoveItems: (itemIds: string[], targetFolderId: string) => void;
 }
 
 type VisibleNode = ReturnType<typeof flattenTree>[number];
@@ -15,8 +24,21 @@ type VisibleNode = ReturnType<typeof flattenTree>[number];
 interface RowData {
   visibleNodes: VisibleNode[];
   currentFolderId: string;
-  onSelectFolder: (id: string) => void;
+  selectedIdSet: Set<string>;
+  draggingIdSet: Set<string>;
+  dropTargetId: string | null;
+  onItemClick: (
+    id: string,
+    index: number,
+    type: string,
+    e: React.MouseEvent<HTMLDivElement>,
+  ) => void;
   onToggleExpand: (id: string, e: React.MouseEvent) => void;
+  onDragStart: (id: string, e: React.DragEvent<HTMLDivElement>) => void;
+  onDragEnd: () => void;
+  onDragOver: (targetId: string, e: React.DragEvent<HTMLDivElement>) => void;
+  onDragLeave: (targetId: string) => void;
+  onDrop: (targetId: string, e: React.DragEvent<HTMLDivElement>) => void;
 }
 
 const getIcon = (type: string, isExpanded: boolean) => {
@@ -27,19 +49,30 @@ const getIcon = (type: string, isExpanded: boolean) => {
   return '📦';
 };
 
-/* 
-TODO: 
-- 드래그앤드롭 폴더/파일 이동
-*/
 const Row = React.memo(
   ({ index, style, data }: ListChildComponentProps<RowData>) => {
-    const { visibleNodes, currentFolderId, onSelectFolder, onToggleExpand } =
-      data;
+    const {
+      visibleNodes,
+      currentFolderId,
+      selectedIdSet,
+      draggingIdSet,
+      dropTargetId,
+      onItemClick,
+      onToggleExpand,
+      onDragStart,
+      onDragEnd,
+      onDragOver,
+      onDragLeave,
+      onDrop,
+    } = data;
     const node = visibleNodes[index];
 
     if (!node) return null;
 
-    const isSelected = currentFolderId === node.id;
+    const isCurrentFolder = currentFolderId === node.id;
+    const isSelectedNode = selectedIdSet.has(node.id);
+    const isDragSource = draggingIdSet.has(node.id);
+    const isDropTarget = node.type === 'folder' && dropTargetId === node.id;
 
     return (
       <div
@@ -47,8 +80,20 @@ const Row = React.memo(
           ...style,
           paddingLeft: `${node.depth * 16 + 8}px`,
         }}
-        onClick={() => node.type === 'folder' && onSelectFolder(node.id)}
-        className={`sidebar-row hover:bg-gray-100 ${isSelected ? 'selected' : 'unselected'}`}
+        draggable={node.id !== 'root'}
+        onDragStart={(event) => onDragStart(node.id, event)}
+        onDragEnd={onDragEnd}
+        onDragOver={
+          node.type === 'folder'
+            ? (event) => onDragOver(node.id, event)
+            : undefined
+        }
+        onDragLeave={() => node.type === 'folder' && onDragLeave(node.id)}
+        onDrop={
+          node.type === 'folder' ? (event) => onDrop(node.id, event) : undefined
+        }
+        onClick={(event) => onItemClick(node.id, index, node.type, event)}
+        className={`sidebar-row hover:bg-gray-100 ${isCurrentFolder ? 'current-folder' : 'unselected'} ${isSelectedNode ? 'selection-highlight' : ''} ${isDragSource ? 'drag-source' : ''} ${isDropTarget ? 'drop-target' : ''}`}
       >
         {node.type === 'folder' && node.hasChildren ? (
           <button
@@ -75,11 +120,18 @@ Row.displayName = 'SidebarRow';
 export const Sidebar: React.FC<SidebarProps> = ({
   fileSystem,
   currentFolderId,
+  selectedIds,
+  setSelectedIds,
   onSelectFolder,
+  onMoveItems,
 }) => {
   const [expandedIds, setExpandedIds] = useState<string[]>(['root']);
   const listWrapperRef = useRef<HTMLDivElement | null>(null);
   const [listHeight, setListHeight] = useState(0);
+  const [draggingIds, setDraggingIds] = useState<string[]>([]);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const dropTargetRef = useRef<string | null>(null);
+  const lastSelectedIdRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     const measureHeight = () => {
@@ -108,14 +160,162 @@ export const Sidebar: React.FC<SidebarProps> = ({
     );
   };
 
+  const handleItemClick = useCallback(
+    (
+      id: string,
+      index: number,
+      type: string,
+      e: React.MouseEvent<HTMLDivElement>,
+    ) => {
+      if (e.ctrlKey || e.metaKey) {
+        setSelectedIds((prev) =>
+          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+        );
+        lastSelectedIdRef.current = id;
+        return;
+      }
+
+      if (e.shiftKey && lastSelectedIdRef.current) {
+        const pivotIndex = visibleNodes.findIndex(
+          (node) => node.id === lastSelectedIdRef.current,
+        );
+
+        if (pivotIndex !== -1) {
+          const start = Math.min(pivotIndex, index);
+          const end = Math.max(pivotIndex, index);
+          const rangeIds = visibleNodes
+            .slice(start, end + 1)
+            .map((node) => node.id);
+          setSelectedIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+          return;
+        }
+      }
+
+      setSelectedIds([id]);
+      lastSelectedIdRef.current = id;
+
+      if (type === 'folder') {
+        onSelectFolder(id);
+      }
+    },
+    [onSelectFolder, setSelectedIds, visibleNodes],
+  );
+
+  const parseDraggedIds = useCallback(
+    (event: React.DragEvent<HTMLDivElement>): string[] => {
+      const raw = event.dataTransfer.getData('application/x-kaste-item-ids');
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            return parsed.filter((id): id is string => typeof id === 'string');
+          }
+        } catch {
+          // ignore parse error and fallback below
+        }
+      }
+
+      const singleId = event.dataTransfer.getData('text/plain');
+      if (singleId) {
+        return [singleId];
+      }
+
+      return draggingIds;
+    },
+    [draggingIds],
+  );
+
+  const handleDragStart = useCallback(
+    (id: string, event: React.DragEvent<HTMLDivElement>) => {
+      const dragIds =
+        selectedIds.length > 0 && selectedIds.includes(id) ? selectedIds : [id];
+
+      setDraggingIds(dragIds);
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData(
+        'application/x-kaste-item-ids',
+        JSON.stringify(dragIds),
+      );
+      event.dataTransfer.setData('text/plain', id);
+    },
+    [selectedIds],
+  );
+
+  const handleDragEnd = useCallback(() => {
+    setDraggingIds([]);
+    setDropTargetId(null);
+    dropTargetRef.current = null;
+  }, []);
+
+  const handleDragOver = useCallback(
+    (targetId: string, event: React.DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+
+      if (dropTargetRef.current !== targetId) {
+        dropTargetRef.current = targetId;
+        setDropTargetId(targetId);
+      }
+    },
+    [],
+  );
+
+  const handleDragLeave = useCallback((targetId: string) => {
+    if (dropTargetRef.current === targetId) {
+      dropTargetRef.current = null;
+      setDropTargetId(null);
+    }
+  }, []);
+
+  const handleDrop = useCallback(
+    (targetId: string, event: React.DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+
+      const dragIds = parseDraggedIds(event);
+      setDropTargetId(null);
+      setDraggingIds([]);
+      dropTargetRef.current = null;
+
+      if (dragIds.length === 0) {
+        return;
+      }
+
+      onMoveItems(dragIds, targetId);
+    },
+    [onMoveItems, parseDraggedIds],
+  );
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const draggingIdSet = useMemo(() => new Set(draggingIds), [draggingIds]);
+
   const itemData = useMemo<RowData>(
     () => ({
       visibleNodes,
       currentFolderId,
-      onSelectFolder,
+      selectedIdSet,
+      draggingIdSet,
+      dropTargetId,
+      onItemClick: handleItemClick,
       onToggleExpand: handleToggleExpand,
+      onDragStart: handleDragStart,
+      onDragEnd: handleDragEnd,
+      onDragOver: handleDragOver,
+      onDragLeave: handleDragLeave,
+      onDrop: handleDrop,
     }),
-    [visibleNodes, currentFolderId, onSelectFolder],
+    [
+      visibleNodes,
+      currentFolderId,
+      selectedIdSet,
+      draggingIdSet,
+      dropTargetId,
+      handleItemClick,
+      handleDragStart,
+      handleDragEnd,
+      handleDragOver,
+      handleDragLeave,
+      handleDrop,
+    ],
   );
 
   return (
@@ -129,6 +329,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           height={listHeight}
           width={299}
           itemCount={visibleNodes.length}
+          overscanCount={4}
           itemSize={32}
           itemData={itemData}
         >

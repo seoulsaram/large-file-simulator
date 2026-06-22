@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import './App.css';
 import Board from './components/Board';
 import type { SortField, SortOrder, ViewMode } from './components/Board';
@@ -6,10 +6,93 @@ import Sidebar from './components/Sidebar';
 import StatusBoard from './components/StatusBoard';
 import { generateMockFileSystem } from './utils/mockfileGenerator';
 import BreadCrumbNav from './components/BreadcrumbNav';
+import type { FileSystemMap } from './types';
+
+const ROOT_ID = 'root';
+const MOVE_DELAY_MS = 200;
+
+const cloneFileSystem = (source: FileSystemMap): FileSystemMap => {
+  const next: FileSystemMap = {};
+
+  for (const id of Object.keys(source)) {
+    const node = source[id];
+    next[id] = {
+      ...node,
+      childrenIds: node.childrenIds ? [...node.childrenIds] : undefined,
+    };
+  }
+
+  return next;
+};
+
+const collectDescendantIds = (
+  fileSystem: FileSystemMap,
+  nodeId: string,
+): Set<string> => {
+  const descendants = new Set<string>();
+  const stack = [...(fileSystem[nodeId]?.childrenIds ?? [])];
+
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (!id || descendants.has(id)) {
+      continue;
+    }
+
+    descendants.add(id);
+    const node = fileSystem[id];
+    if (node?.childrenIds?.length) {
+      stack.push(...node.childrenIds);
+    }
+  }
+
+  return descendants;
+};
+
+const compactMoveIds = (fileSystem: FileSystemMap, ids: string[]): string[] => {
+  const uniqueIds = Array.from(new Set(ids));
+
+  return uniqueIds.filter((id) => {
+    let currentParentId = fileSystem[id]?.parentId;
+    while (currentParentId) {
+      if (uniqueIds.includes(currentParentId)) {
+        return false;
+      }
+
+      currentParentId = fileSystem[currentParentId]?.parentId ?? null;
+    }
+
+    return true;
+  });
+};
+
+const recalculateFolderSizes = (
+  fileSystem: FileSystemMap,
+  nodeId = ROOT_ID,
+): number => {
+  const node = fileSystem[nodeId];
+  if (!node) {
+    return 0;
+  }
+
+  if (node.type !== 'folder') {
+    return node.size;
+  }
+
+  const children = node.childrenIds ?? [];
+  const total = children.reduce(
+    (accumulator, childId) =>
+      accumulator + recalculateFolderSizes(fileSystem, childId),
+    0,
+  );
+
+  node.size = total;
+  return total;
+};
 
 function App() {
-  // 대용량 Mock 데이터 생성
-  const mockFileSystem = useMemo(() => generateMockFileSystem(10000), []);
+  const [fileSystem, setFileSystem] = useState<FileSystemMap>(() =>
+    generateMockFileSystem(10000),
+  );
 
   // 현재 선택된 폴더 상태 관리 (기본값 root)
   const [currentFolderId, setCurrentFolderId] = useState<string>('root');
@@ -22,16 +105,16 @@ function App() {
 
   // 현재 폴더에 들어있는 전체 항목 리스트 추출
   const currentFolderItems = useMemo(() => {
-    const currentFolder = mockFileSystem[currentFolderId];
+    const currentFolder = fileSystem[currentFolderId];
     if (!currentFolder || !currentFolder.childrenIds) return [];
     return currentFolder.childrenIds
-      .map((id) => mockFileSystem[id])
+      .map((id) => fileSystem[id])
       .filter(Boolean);
-  }, [mockFileSystem, currentFolderId]);
+  }, [fileSystem, currentFolderId]);
 
   // 현재 폴더의 총 용량 계산
   const totalCount = currentFolderItems.length;
-  const totalSize = mockFileSystem[currentFolderId]?.size ?? 0;
+  const totalSize = fileSystem[currentFolderId]?.size ?? 0;
 
   const selectedCount = selectedIds.length;
   const selectedSize = useMemo(() => {
@@ -47,7 +130,7 @@ function App() {
 
       visited.add(id);
 
-      const targetItem = mockFileSystem[id];
+      const targetItem = fileSystem[id];
       if (!targetItem) {
         continue;
       }
@@ -61,7 +144,95 @@ function App() {
     }
 
     return total;
-  }, [selectedIds, mockFileSystem]);
+  }, [selectedIds, fileSystem]);
+
+  const handleMoveItems = useCallback(
+    (itemIds: string[], targetFolderId: string) => {
+      window.setTimeout(() => {
+        setFileSystem((prev) => {
+          const targetFolder = prev[targetFolderId];
+          if (!targetFolder || targetFolder.type !== 'folder') {
+            return prev;
+          }
+
+          const candidateIds = itemIds.filter((id) => {
+            const node = prev[id];
+            return !!node && id !== ROOT_ID && id !== targetFolderId;
+          });
+
+          if (candidateIds.length === 0) {
+            return prev;
+          }
+
+          const moveIds = compactMoveIds(prev, candidateIds);
+          if (moveIds.length === 0) {
+            return prev;
+          }
+
+          const invalidTarget = moveIds.some((id) => {
+            if (id === targetFolderId) {
+              return true;
+            }
+
+            const node = prev[id];
+            if (!node || node.type !== 'folder') {
+              return false;
+            }
+
+            return collectDescendantIds(prev, id).has(targetFolderId);
+          });
+
+          if (invalidTarget) {
+            return prev;
+          }
+
+          const next = cloneFileSystem(prev);
+          let changed = false;
+
+          for (const id of moveIds) {
+            const node = next[id];
+            if (!node) {
+              continue;
+            }
+
+            const currentParentId = node.parentId;
+            if (currentParentId === targetFolderId) {
+              continue;
+            }
+
+            if (currentParentId) {
+              const currentParent = next[currentParentId];
+              if (currentParent?.childrenIds) {
+                currentParent.childrenIds = currentParent.childrenIds.filter(
+                  (childId) => childId !== id,
+                );
+              }
+            }
+
+            node.parentId = targetFolderId;
+
+            if (!next[targetFolderId].childrenIds) {
+              next[targetFolderId].childrenIds = [];
+            }
+
+            if (!next[targetFolderId].childrenIds?.includes(id)) {
+              next[targetFolderId].childrenIds?.push(id);
+            }
+
+            changed = true;
+          }
+
+          if (!changed) {
+            return prev;
+          }
+
+          recalculateFolderSizes(next);
+          return next;
+        });
+      }, MOVE_DELAY_MS);
+    },
+    [],
+  );
 
   return (
     <main className='app'>
@@ -87,18 +258,21 @@ function App() {
       </section>
       <section className='section main-content'>
         <Sidebar
-          fileSystem={mockFileSystem}
+          fileSystem={fileSystem}
           currentFolderId={currentFolderId}
           onSelectFolder={setCurrentFolderId}
+          selectedIds={selectedIds}
+          setSelectedIds={setSelectedIds}
+          onMoveItems={handleMoveItems}
         />
         <div className='content-area'>
           <BreadCrumbNav
-            fileSystem={mockFileSystem}
+            fileSystem={fileSystem}
             currentFolderId={currentFolderId}
             onSelectFolder={setCurrentFolderId}
           />
           <Board
-            fileSystem={mockFileSystem}
+            fileSystem={fileSystem}
             currentFolderId={currentFolderId}
             onSelectFolder={setCurrentFolderId}
             viewMode={viewMode}
@@ -108,6 +282,7 @@ function App() {
             sortOrder={sortOrder}
             selectedIds={selectedIds}
             setSelectedIds={setSelectedIds}
+            onMoveItems={handleMoveItems}
           />
         </div>
       </section>

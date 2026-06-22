@@ -36,7 +36,7 @@
   box-sizing: border-box;
 }
 
-.sidebar-row.selected {
+.sidebar-row.current-folder {
   background-color: #e0f2fe;
   border-left: 4px solid #0284c7;
   font-weight: bold;
@@ -45,6 +45,20 @@
 .sidebar-row.unselected {
   background-color: transparent;
   border-left: 4px solid transparent;
+}
+
+.sidebar-row.selection-highlight {
+  background-color: #eff6ff;
+}
+
+.sidebar-row.drag-source {
+  opacity: 0.65;
+}
+
+.sidebar-row.drop-target {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+  background-color: #dbeafe;
 }
 
 /* 폴더 열기/닫기 화살표 버튼 */
