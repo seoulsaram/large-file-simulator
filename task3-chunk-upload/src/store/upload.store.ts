@@ -10,6 +10,11 @@ const INITIAL_BACKOFF_MS = 1000;
 // 파일별 중복 실행 방지용 러닝 집합
 const runningFileIds = new Set<string>();
 
+// localStorage에 남은 이전 MSW 업로드 세션을 클리어
+const clearUploadSessions = () => {
+  localStorage.removeItem('task3-upload-sessions');
+};
+
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
     window.setTimeout(resolve, ms);
@@ -23,6 +28,10 @@ interface UploadStoreState {
   pauseSimulation: () => void;
   resumeSimulation: () => Promise<void>;
   resetSimulation: () => void;
+  // 파일 단위 제어
+  startFile: (fileId: string) => Promise<void>;
+  pauseFile: (fileId: string) => void;
+  resumeFile: (fileId: string) => Promise<void>;
 }
 
 const updateFile = (
@@ -52,7 +61,8 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
 
     while (attempt < MAX_RETRY_ATTEMPTS) {
       const current = getById(get().files, fileId);
-      if (!current || current.status === 'paused') {
+      // paused 또는 failed면 해당 워커 즉시 중단
+      if (!current || current.status === 'paused' || current.status === 'failed') {
         return;
       }
 
@@ -68,20 +78,28 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
           chunkCount: current.chunkCount,
         });
 
+        // 응답을 받기 전에 pause가 눌렸을 수 있으므로 현재 상태를 먼저 확인
+        const currentStatus = getById(get().files, fileId)?.status;
+        const isPaused = currentStatus === 'paused';
+
         set((state) => ({
           files: updateFile(state.files, fileId, (file) => ({
             ...file,
-            status: 'uploading',
+            // paused 상태는 덮어쓰지 않음
+            status: file.status === 'paused' ? 'paused' : 'uploading',
             uploadedChunkIndexes: response.uploadedChunkIndexes,
             failedChunkIndexes: file.failedChunkIndexes.filter(
               (index) => index !== chunkIndex,
             ),
-            speedBytesPerSec: response.speedBytesPerSec,
-            estimatedSecondsRemaining: response.estimatedSecondsRemaining,
+            speedBytesPerSec: isPaused ? null : response.speedBytesPerSec,
+            estimatedSecondsRemaining: isPaused
+              ? null
+              : response.estimatedSecondsRemaining,
             lastError: null,
           })),
         }));
 
+        if (isPaused) return;
         return;
       } catch (error) {
         attempt += 1;
@@ -243,6 +261,8 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
     isSimulationRunning: false,
 
     generateMockFiles: (count = 20) => {
+      // 새 파일 세트를 만들 때 이전 localStorage 세션도 같이 초기화
+      clearUploadSessions();
       const nextFiles = generateMockUploadFiles(count);
       set({ files: nextFiles, isSimulationRunning: false });
       runningFileIds.clear();
@@ -315,8 +335,57 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
     },
 
     resetSimulation: () => {
+      clearUploadSessions();
       set({ files: [], isSimulationRunning: false });
       runningFileIds.clear();
+    },
+
+    startFile: async (fileId: string) => {
+      const target = getById(get().files, fileId);
+      if (!target || target.status === 'completed' || target.status === 'uploading') {
+        return;
+      }
+
+      set((state) => ({
+        files: updateFile(state.files, fileId, (file) => ({
+          ...file,
+          status: 'uploading',
+        })),
+      }));
+
+      await runUploadForFile(fileId);
+    },
+
+    pauseFile: (fileId: string) => {
+      const target = getById(get().files, fileId);
+      if (!target || target.status !== 'uploading') {
+        return;
+      }
+
+      set((state) => ({
+        files: updateFile(state.files, fileId, (file) => ({
+          ...file,
+          status: 'paused',
+          speedBytesPerSec: null,
+          estimatedSecondsRemaining: null,
+        })),
+      }));
+    },
+
+    resumeFile: async (fileId: string) => {
+      const target = getById(get().files, fileId);
+      if (!target || target.status !== 'paused') {
+        return;
+      }
+
+      set((state) => ({
+        files: updateFile(state.files, fileId, (file) => ({
+          ...file,
+          status: 'uploading',
+        })),
+      }));
+
+      await runUploadForFile(fileId);
     },
   };
 });

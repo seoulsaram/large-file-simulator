@@ -18,6 +18,9 @@ function App() {
   const pauseSimulation = useUploadStore((state) => state.pauseSimulation);
   const resumeSimulation = useUploadStore((state) => state.resumeSimulation);
   const resetSimulation = useUploadStore((state) => state.resetSimulation);
+  const startFile = useUploadStore((state) => state.startFile);
+  const pauseFile = useUploadStore((state) => state.pauseFile);
+  const resumeFile = useUploadStore((state) => state.resumeFile);
 
   const summary = useMemo(() => summarizeUploads(files), [files]);
 
@@ -138,11 +141,18 @@ function App() {
           <span>속도</span>
           <span>예상 시간</span>
           <span>진행률</span>
+          <span>제어</span>
         </div>
 
         <div className='table-body'>
           {files.map((item) => (
-            <FileRow key={item.id} item={item} />
+            <FileRow
+              key={item.id}
+              item={item}
+              onStart={() => { void startFile(item.id); }}
+              onPause={() => pauseFile(item.id)}
+              onResume={() => { void resumeFile(item.id); }}
+            />
           ))}
           {files.length === 0 && (
             <div className='empty-state'>
@@ -155,7 +165,14 @@ function App() {
   );
 }
 
-const FileRow = ({ item }: { item: MockUploadFile }) => {
+interface FileRowProps {
+  item: MockUploadFile;
+  onStart: () => void;
+  onPause: () => void;
+  onResume: () => void;
+}
+
+const FileRow = ({ item, onStart, onPause, onResume }: FileRowProps) => {
   const uploadedChunks = item.uploadedChunkIndexes.length;
   const progress = Math.round((uploadedChunks / item.chunkCount) * 100);
 
@@ -181,6 +198,23 @@ const FileRow = ({ item }: { item: MockUploadFile }) => {
           <div className='progress-fill' style={{ width: `${progress}%` }} />
         </div>
         <small>{progress}%</small>
+      </span>
+      <span className='file-controls'>
+        {(item.status === 'pending' || item.status === 'failed') && (
+          <button className='file-btn start' onClick={onStart} type='button'>
+            시작
+          </button>
+        )}
+        {item.status === 'uploading' && (
+          <button className='file-btn pause' onClick={onPause} type='button'>
+            중단
+          </button>
+        )}
+        {item.status === 'paused' && (
+          <button className='file-btn resume' onClick={onResume} type='button'>
+            재개
+          </button>
+        )}
       </span>
     </article>
   );

@@ -102,7 +102,7 @@
 .table-head,
 .table-row {
   display: grid;
-  grid-template-columns: 2fr 0.8fr 0.8fr 0.8fr 0.9fr 1fr 0.8fr 1.2fr;
+  grid-template-columns: 2fr 0.8fr 0.8fr 0.8fr 0.9fr 1fr 0.8fr 1.2fr 0.8fr;
   align-items: center;
   gap: 8px;
   padding: 0 12px;
@@ -205,6 +205,36 @@
 .progress-fill {
   height: 100%;
   background: #3b82f6;
+}
+
+.file-controls {
+  display: flex;
+  gap: 4px;
+}
+
+.file-btn {
+  border: 1px solid;
+  border-radius: 6px;
+  font-size: 11px;
+  padding: 3px 8px;
+  cursor: pointer;
+  background: #fff;
+  font-weight: 600;
+}
+
+.file-btn.start {
+  border-color: #2563eb;
+  color: #2563eb;
+}
+
+.file-btn.pause {
+  border-color: #92400e;
+  color: #92400e;
+}
+
+.file-btn.resume {
+  border-color: #166534;
+  color: #166534;
 }
 
 @media (max-width: 1024px) {
