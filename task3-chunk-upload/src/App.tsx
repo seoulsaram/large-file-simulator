@@ -4,17 +4,25 @@ import type { MockUploadFile, UploadStatus } from './types';
 import {
   formatBytes,
   formatDuration,
-  generateMockUploadFiles,
   summarizeUploads,
 } from './utils/mockfileGenerator';
+import { useUploadStore } from './store/upload.store';
 
 function App() {
-  const mockFiles = useMemo(() => generateMockUploadFiles(80), []);
+  const files = useUploadStore((state) => state.files);
+  const isSimulationRunning = useUploadStore(
+    (state) => state.isSimulationRunning,
+  );
+  const generateMockFiles = useUploadStore((state) => state.generateMockFiles);
+  const startSimulation = useUploadStore((state) => state.startSimulation);
+  const pauseSimulation = useUploadStore((state) => state.pauseSimulation);
+  const resumeSimulation = useUploadStore((state) => state.resumeSimulation);
+  const resetSimulation = useUploadStore((state) => state.resetSimulation);
 
-  const summary = useMemo(() => summarizeUploads(mockFiles), [mockFiles]);
+  const summary = useMemo(() => summarizeUploads(files), [files]);
 
   const statusCount = useMemo(() => {
-    return mockFiles.reduce<Record<UploadStatus, number>>(
+    return files.reduce<Record<UploadStatus, number>>(
       (accumulator, item) => {
         accumulator[item.status] += 1;
         return accumulator;
@@ -27,16 +35,68 @@ function App() {
         completed: 0,
       },
     );
-  }, [mockFiles]);
+  }, [files]);
 
   const uploadedRate =
     summary.totalChunks === 0
       ? 0
       : Math.round((summary.uploadedChunks / summary.totalChunks) * 100);
 
+  const hasFiles = files.length > 0;
+  const hasPausedFiles = files.some((file) => file.status === 'paused');
+  const hasRunnableFiles = files.some(
+    (file) => file.status === 'pending' || file.status === 'failed',
+  );
+
   return (
     <main className='app'>
-      <h1>Task 3: Chunk Upload Mock Viewer</h1>
+      <h1>청크 기반 대용량 업로드 (Resumable Upload)</h1>
+
+      <section className='control-strip'>
+        <button
+          className='control-btn primary'
+          onClick={() => generateMockFiles(30)}
+          type='button'
+        >
+          Mock 파일 생성
+        </button>
+        <button
+          className='control-btn'
+          onClick={() => {
+            void startSimulation();
+          }}
+          disabled={!hasFiles || isSimulationRunning || !hasRunnableFiles}
+          type='button'
+        >
+          기능 시뮬레이트 시작
+        </button>
+        <button
+          className='control-btn'
+          onClick={pauseSimulation}
+          disabled={!isSimulationRunning}
+          type='button'
+        >
+          업로드 중단
+        </button>
+        <button
+          className='control-btn'
+          onClick={() => {
+            void resumeSimulation();
+          }}
+          disabled={!hasPausedFiles}
+          type='button'
+        >
+          업로드 재개
+        </button>
+        <button
+          className='control-btn danger'
+          onClick={resetSimulation}
+          disabled={!hasFiles}
+          type='button'
+        >
+          초기화
+        </button>
+      </section>
 
       <section className='summary-grid'>
         <article className='summary-card'>
@@ -81,9 +141,14 @@ function App() {
         </div>
 
         <div className='table-body'>
-          {mockFiles.map((item) => (
+          {files.map((item) => (
             <FileRow key={item.id} item={item} />
           ))}
+          {files.length === 0 && (
+            <div className='empty-state'>
+              상단의 "Mock 파일 생성" 버튼을 눌러 시뮬레이션 대상을 만드세요.
+            </div>
+          )}
         </div>
       </section>
     </main>

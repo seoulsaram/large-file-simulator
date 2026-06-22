@@ -1,9 +1,4 @@
-import type {
-  MockFileType,
-  MockUploadFile,
-  UploadStatus,
-  UploadSummary,
-} from '../types';
+import type { MockFileType, MockUploadFile, UploadSummary } from '../types';
 
 const MB = 1024 * 1024;
 
@@ -50,15 +45,6 @@ const createSizeByType = (type: MockFileType): number => {
   return randomInt(2, 80) * MB;
 };
 
-const createStatus = (): UploadStatus => {
-  const roll = Math.random();
-  if (roll < 0.45) return 'completed';
-  if (roll < 0.7) return 'uploading';
-  if (roll < 0.82) return 'paused';
-  if (roll < 0.9) return 'failed';
-  return 'pending';
-};
-
 export const generateMockUploadFiles = (
   count = 60,
   chunkSizeBytes = 5 * MB,
@@ -69,40 +55,10 @@ export const generateMockUploadFiles = (
     const type = pickRandom(FILE_TYPE_POOL);
     const sizeBytes = createSizeByType(type);
     const chunkCount = Math.max(1, Math.ceil(sizeBytes / chunkSizeBytes));
-    const status = createStatus();
-
-    let uploadedChunkCount = 0;
-    if (status === 'completed') uploadedChunkCount = chunkCount;
-    else if (status === 'uploading')
-      uploadedChunkCount = randomInt(
-        Math.floor(chunkCount * 0.15),
-        Math.max(1, Math.floor(chunkCount * 0.9)),
-      );
-    else if (status === 'paused' || status === 'failed')
-      uploadedChunkCount = randomInt(
-        0,
-        Math.max(0, Math.floor(chunkCount * 0.7)),
-      );
-
-    const uploadedChunkIndexes = Array.from(
-      { length: uploadedChunkCount },
-      (_, index) => index,
-    );
-
-    const speedBytesPerSec =
-      status === 'uploading' ? randomInt(2, 14) * MB : null;
-
-    const remainingBytes = Math.max(
-      0,
-      sizeBytes - uploadedChunkCount * chunkSizeBytes,
-    );
-    const estimatedSecondsRemaining =
-      status === 'uploading' && speedBytesPerSec
-        ? Math.ceil(remainingBytes / speedBytesPerSec)
-        : null;
 
     items.push({
       id: `upload-file-${i + 1}`,
+      uploadId: null,
       name: createFileName(type, i),
       type,
       sizeBytes,
@@ -111,10 +67,12 @@ export const generateMockUploadFiles = (
       ).toISOString(),
       chunkSizeBytes,
       chunkCount,
-      uploadedChunkIndexes,
-      status,
-      speedBytesPerSec,
-      estimatedSecondsRemaining,
+      uploadedChunkIndexes: [],
+      failedChunkIndexes: [],
+      status: 'pending',
+      speedBytesPerSec: null,
+      estimatedSecondsRemaining: null,
+      lastError: null,
     });
   }
 

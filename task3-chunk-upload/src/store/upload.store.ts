@@ -1,0 +1,322 @@
+import { create } from 'zustand';
+import { uploadApi } from '../apis/upload.api';
+import type { MockUploadFile } from '../types';
+import { generateMockUploadFiles } from '../utils/mockfileGenerator';
+
+const MAX_CONCURRENT_CHUNKS = 3;
+const MAX_RETRY_ATTEMPTS = 4;
+const INITIAL_BACKOFF_MS = 1000;
+
+// 파일별 중복 실행 방지용 러닝 집합
+const runningFileIds = new Set<string>();
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+
+interface UploadStoreState {
+  files: MockUploadFile[];
+  isSimulationRunning: boolean;
+  generateMockFiles: (count?: number) => void;
+  startSimulation: () => Promise<void>;
+  pauseSimulation: () => void;
+  resumeSimulation: () => Promise<void>;
+  resetSimulation: () => void;
+}
+
+const updateFile = (
+  files: MockUploadFile[],
+  fileId: string,
+  updater: (file: MockUploadFile) => MockUploadFile,
+): MockUploadFile[] => {
+  // 불변 업데이트 헬퍼: 특정 파일만 교체
+  return files.map((file) => (file.id === fileId ? updater(file) : file));
+};
+
+const getById = (
+  files: MockUploadFile[],
+  fileId: string,
+): MockUploadFile | null => {
+  return files.find((file) => file.id === fileId) ?? null;
+};
+
+export const useUploadStore = create<UploadStoreState>((set, get) => {
+  // 청크 단위 업로드 + exponential backoff(1s -> 2s -> 4s)
+  const uploadChunkWithRetry = async (
+    fileId: string,
+    chunkIndex: number,
+  ): Promise<void> => {
+    let attempt = 0;
+    let backoffMs = INITIAL_BACKOFF_MS;
+
+    while (attempt < MAX_RETRY_ATTEMPTS) {
+      const current = getById(get().files, fileId);
+      if (!current || current.status === 'paused') {
+        return;
+      }
+
+      if (!current.uploadId) {
+        throw new Error('Upload session is not initialized');
+      }
+
+      try {
+        const response = await uploadApi.uploadChunk({
+          uploadId: current.uploadId,
+          chunkIndex,
+          chunkSizeBytes: current.chunkSizeBytes,
+          chunkCount: current.chunkCount,
+        });
+
+        set((state) => ({
+          files: updateFile(state.files, fileId, (file) => ({
+            ...file,
+            status: 'uploading',
+            uploadedChunkIndexes: response.uploadedChunkIndexes,
+            failedChunkIndexes: file.failedChunkIndexes.filter(
+              (index) => index !== chunkIndex,
+            ),
+            speedBytesPerSec: response.speedBytesPerSec,
+            estimatedSecondsRemaining: response.estimatedSecondsRemaining,
+            lastError: null,
+          })),
+        }));
+
+        return;
+      } catch (error) {
+        attempt += 1;
+
+        if (attempt >= MAX_RETRY_ATTEMPTS) {
+          set((state) => ({
+            files: updateFile(state.files, fileId, (file) => ({
+              ...file,
+              status: 'failed',
+              failedChunkIndexes: Array.from(
+                new Set([...file.failedChunkIndexes, chunkIndex]),
+              ),
+              speedBytesPerSec: null,
+              estimatedSecondsRemaining: null,
+              lastError:
+                error instanceof Error ? error.message : 'Chunk upload failed',
+            })),
+          }));
+
+          throw error;
+        }
+
+        await sleep(backoffMs);
+        backoffMs *= 2;
+      }
+    }
+  };
+
+  const runUploadForFile = async (fileId: string): Promise<void> => {
+    if (runningFileIds.has(fileId)) {
+      return;
+    }
+
+    runningFileIds.add(fileId);
+
+    try {
+      let current = getById(get().files, fileId);
+      if (!current) {
+        return;
+      }
+
+      if (!current.uploadId) {
+        // 첫 실행이면 세션 생성
+        const initResponse = await uploadApi.init({
+          fileName: current.name,
+          sizeBytes: current.sizeBytes,
+          chunkSizeBytes: current.chunkSizeBytes,
+          chunkCount: current.chunkCount,
+        });
+
+        set((state) => ({
+          files: updateFile(state.files, fileId, (file) => ({
+            ...file,
+            uploadId: initResponse.uploadId,
+            uploadedChunkIndexes: initResponse.uploadedChunkIndexes,
+            status: initResponse.completed ? 'completed' : 'uploading',
+            lastError: null,
+          })),
+        }));
+      } else {
+        try {
+          // 재개 케이스: 서버 상태를 먼저 동기화
+          const status = await uploadApi.getStatus(current.uploadId);
+          set((state) => ({
+            files: updateFile(state.files, fileId, (file) => ({
+              ...file,
+              uploadedChunkIndexes: status.uploadedChunkIndexes,
+              status: status.completed ? 'completed' : file.status,
+            })),
+          }));
+        } catch {
+          // Ignore status sync error and continue with current state.
+        }
+      }
+
+      while (true) {
+        current = getById(get().files, fileId);
+        if (!current) {
+          break;
+        }
+
+        if (current.status === 'paused' || current.status === 'failed') {
+          break;
+        }
+
+        if (current.uploadedChunkIndexes.length >= current.chunkCount) {
+          if (current.uploadId) {
+            await uploadApi.complete(current.uploadId);
+          }
+
+          set((state) => ({
+            files: updateFile(state.files, fileId, (file) => ({
+              ...file,
+              status: 'completed',
+              speedBytesPerSec: null,
+              estimatedSecondsRemaining: 0,
+              lastError: null,
+            })),
+          }));
+          break;
+        }
+
+        const uploadedSet = new Set(current.uploadedChunkIndexes);
+        const pendingChunkIndexes: number[] = [];
+
+        for (let index = 0; index < current.chunkCount; index += 1) {
+          if (!uploadedSet.has(index)) {
+            pendingChunkIndexes.push(index);
+          }
+        }
+
+        if (pendingChunkIndexes.length === 0) {
+          continue;
+        }
+
+        const queue = [...pendingChunkIndexes];
+        const workerCount = Math.min(MAX_CONCURRENT_CHUNKS, queue.length);
+
+        // 슬라이딩 동시성: 워커가 끝나는 즉시 다음 청크를 가져감
+        const workers = Array.from({ length: workerCount }, async () => {
+          while (queue.length > 0) {
+            const chunkIndex = queue.shift();
+            if (chunkIndex === undefined) {
+              break;
+            }
+
+            await uploadChunkWithRetry(fileId, chunkIndex);
+
+            const latest = getById(get().files, fileId);
+            if (
+              !latest ||
+              latest.status === 'paused' ||
+              latest.status === 'failed'
+            ) {
+              break;
+            }
+          }
+        });
+
+        const results = await Promise.allSettled(workers);
+
+        const hasFailure = results.some(
+          (result) => result.status === 'rejected',
+        );
+        if (hasFailure) {
+          const latest = getById(get().files, fileId);
+          if (latest?.status === 'failed') {
+            break;
+          }
+        }
+      }
+    } finally {
+      runningFileIds.delete(fileId);
+    }
+  };
+
+  return {
+    files: [],
+    isSimulationRunning: false,
+
+    generateMockFiles: (count = 20) => {
+      const nextFiles = generateMockUploadFiles(count);
+      set({ files: nextFiles, isSimulationRunning: false });
+      runningFileIds.clear();
+    },
+
+    startSimulation: async () => {
+      // 완료 파일 제외하고 업로드 시작
+      const targets = get().files.filter((file) => file.status !== 'completed');
+
+      if (targets.length === 0) {
+        return;
+      }
+
+      set((state) => ({
+        isSimulationRunning: true,
+        files: state.files.map((file) =>
+          file.status === 'completed' ? file : { ...file, status: 'uploading' },
+        ),
+      }));
+
+      await Promise.all(targets.map((file) => runUploadForFile(file.id)));
+
+      const hasUploading = get().files.some(
+        (file) => file.status === 'uploading',
+      );
+      if (!hasUploading) {
+        set({ isSimulationRunning: false });
+      }
+    },
+
+    pauseSimulation: () => {
+      // 업로드 중 파일만 paused로 전환
+      set((state) => ({
+        isSimulationRunning: false,
+        files: state.files.map((file) =>
+          file.status === 'uploading'
+            ? {
+                ...file,
+                status: 'paused',
+                speedBytesPerSec: null,
+                estimatedSecondsRemaining: null,
+              }
+            : file,
+        ),
+      }));
+    },
+
+    resumeSimulation: async () => {
+      // paused 파일만 다시 워커에 태움
+      const targets = get().files.filter((file) => file.status === 'paused');
+      if (targets.length === 0) {
+        return;
+      }
+
+      set((state) => ({
+        isSimulationRunning: true,
+        files: state.files.map((file) =>
+          file.status === 'paused' ? { ...file, status: 'uploading' } : file,
+        ),
+      }));
+
+      await Promise.all(targets.map((file) => runUploadForFile(file.id)));
+
+      const hasUploading = get().files.some(
+        (file) => file.status === 'uploading',
+      );
+      if (!hasUploading) {
+        set({ isSimulationRunning: false });
+      }
+    },
+
+    resetSimulation: () => {
+      set({ files: [], isSimulationRunning: false });
+      runningFileIds.clear();
+    },
+  };
+});
