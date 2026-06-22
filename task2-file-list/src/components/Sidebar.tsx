@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useLayoutEffect, useRef } from 'react';
 import { FixedSizeList, type ListChildComponentProps } from 'react-window';
 import type { FileSystemMap } from '../types';
 import { flattenTree } from '../utils/treeHelper';
@@ -78,18 +78,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectFolder,
 }) => {
   const [expandedIds, setExpandedIds] = useState<string[]>(['root']);
+  const listWrapperRef = useRef<HTMLDivElement | null>(null);
+  const [listHeight, setListHeight] = useState(0);
 
-  // 윈도우 높이 추적 상태
-  const [listHeight, setListHeight] = useState(window.innerHeight - 56);
-
-  useEffect(() => {
-    const handleResize = () => {
-      // 전체 창 높이에서 상단 헤더 높이(56px)를 뺀 나머지를 리스트 높이로 설정
-      setListHeight(window.innerHeight - 56);
+  useLayoutEffect(() => {
+    const measureHeight = () => {
+      const nextHeight = listWrapperRef.current?.clientHeight ?? 0;
+      setListHeight(nextHeight);
     };
 
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    measureHeight();
+
+    const resizeObserver = new ResizeObserver(measureHeight);
+    if (listWrapperRef.current) {
+      resizeObserver.observe(listWrapperRef.current);
+    }
+
+    return () => resizeObserver.disconnect();
   }, []);
 
   const visibleNodes = useMemo(() => {
@@ -119,7 +124,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         📁 파일 탐색기 ({visibleNodes.length}개 표시 중)
       </div>
 
-      <div className='sidebar-list-wrapper'>
+      <div className='sidebar-list-wrapper' ref={listWrapperRef}>
         <FixedSizeList
           height={listHeight}
           width={299}

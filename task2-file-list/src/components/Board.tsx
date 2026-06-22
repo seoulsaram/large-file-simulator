@@ -2,6 +2,7 @@ import React, {
   useState,
   useMemo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useCallback,
 } from 'react';
@@ -153,6 +154,7 @@ export const Board: React.FC<BoardProps> = ({
   setSelectedIds,
 }) => {
   const lastSelectedIdRef = useRef<string | null>(null);
+  const boardContentRef = useRef<HTMLDivElement | null>(null);
 
   // 폴더 위치가 바뀌면 선택 기록 리셋
   useEffect(() => {
@@ -160,21 +162,28 @@ export const Board: React.FC<BoardProps> = ({
     lastSelectedIdRef.current = null;
   }, [currentFolderId, setSelectedIds]);
 
-  // 창 크기 감지 (사이드바 300px 제외, 상하단 레이아웃 컴포넌트 고려 약 120px 오프셋)
-  const getBoardDimensions = () => {
-    if (typeof window === 'undefined') {
-      return { width: 900, height: 600 };
+  const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
+
+  useLayoutEffect(() => {
+    const measureBoard = () => {
+      const wrapper = boardContentRef.current;
+      if (!wrapper) return;
+
+      setDimensions({
+        width: wrapper.clientWidth,
+        height: wrapper.clientHeight,
+      });
+    };
+
+    measureBoard();
+
+    const resizeObserver = new ResizeObserver(measureBoard);
+    if (boardContentRef.current) {
+      resizeObserver.observe(boardContentRef.current);
     }
 
-    return {
-      width: Math.max(320, window.innerWidth - 300),
-      height: Math.max(240, window.innerHeight - 120),
-    };
-  };
-
-  const [dimensions, setDimensions] = useState({
-    ...getBoardDimensions(),
-  });
+    return () => resizeObserver.disconnect();
+  }, []);
 
   const gridColumns = useMemo(() => {
     if (viewMode !== 'grid') return 5;
@@ -186,14 +195,6 @@ export const Board: React.FC<BoardProps> = ({
 
     return Math.max(1, columns);
   }, [dimensions.width, viewMode]);
-
-  useEffect(() => {
-    const handleResize = () => {
-      setDimensions(getBoardDimensions());
-    };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
 
   // 대용량 데이터 필터/정렬 프로세싱
   const processedItems = useMemo(() => {
@@ -310,13 +311,13 @@ export const Board: React.FC<BoardProps> = ({
 
   return (
     <div className='board-container'>
-      <div className='board-content-wrapper'>
+      <div className='board-content-wrapper' ref={boardContentRef}>
         <FixedSizeList
-          height={dimensions.height}
+          height={Math.max(0, dimensions.height)}
           width={
             viewMode === 'list'
               ? Math.max(dimensions.width, LIST_MIN_SCROLL_WIDTH)
-              : dimensions.width
+              : Math.max(0, dimensions.width)
           }
           itemCount={
             viewMode === 'list' ? processedItems.length : gridRows.length
