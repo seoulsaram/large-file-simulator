@@ -21,18 +21,30 @@ install:
 
 # Run task 1: Upload Queue
 run1:
-	@echo "Running Task 1: Upload Queue..."
-	@cd task1-upload-queue && npm run dev
+	@echo "Previewing Task 1: Upload Queue..."
+	@if [ -d "task1-upload-queue" ] && [ -f "task1-upload-queue/package.json" ]; then \
+		cd task1-upload-queue && npm run build && npm run preview; \
+	else \
+		echo "Task 1 not initialized yet. Run 'npm create vite@latest' in task1-upload-queue/"; \
+	fi
 
 # Run task 2: File List
 run2:
-	@echo "Running Task 2: File List..."
-	@cd task2-file-list && npm run dev
+	@echo "Previewing Task 2: File List..."
+	@if [ -d "task2-file-list" ] && [ -f "task2-file-list/package.json" ]; then \
+		cd task2-file-list && npm run build && npm run preview; \
+	else \
+		echo "Task 2 not initialized yet. Run 'npm create vite@latest' in task2-file-list/"; \
+	fi
 
 # Run task 3: Chunk Upload
 run3:
-	@echo "Running Task 3: Chunk Upload..."
-	@cd task3-chunk-upload && npm run dev
+	@echo "Previewing Task 3: Chunk Upload..."
+	@if [ -d "task3-chunk-upload" ] && [ -f "task3-chunk-upload/package.json" ]; then \
+		cd task3-chunk-upload && npm run build && npm run preview; \
+	else \
+		echo "Task 3 not initialized yet. Run 'npm create vite@latest' in task3-chunk-upload/"; \
+	fi
 
 # Clean all node_modules
 clean:
