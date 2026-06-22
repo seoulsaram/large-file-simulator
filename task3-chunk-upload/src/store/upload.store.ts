@@ -7,6 +7,7 @@ const MAX_CONCURRENT_CHUNKS = 3;
 
 const MAX_RETRY_ATTEMPTS = 4;
 const INITIAL_BACKOFF_MS = 1000;
+const UPLOAD_UI_STORAGE_KEY = 'task3-upload-ui-state';
 
 // 파일별 중복 실행 방지용 러닝 집합
 const runningFileIds = new Set<string>();
@@ -14,6 +15,32 @@ const runningFileIds = new Set<string>();
 // localStorage에 남은 이전 MSW 업로드 세션을 클리어
 const clearUploadSessions = () => {
   localStorage.removeItem('task3-upload-sessions');
+};
+
+interface PersistedUploadState {
+  files: MockUploadFile[];
+}
+
+const readPersistedUploadState = (): PersistedUploadState | null => {
+  try {
+    const raw = localStorage.getItem(UPLOAD_UI_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+
+    const parsed = JSON.parse(raw) as PersistedUploadState;
+    return Array.isArray(parsed.files) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const writePersistedUploadState = (files: MockUploadFile[]) => {
+  localStorage.setItem(UPLOAD_UI_STORAGE_KEY, JSON.stringify({ files }));
+};
+
+const clearPersistedUploadState = () => {
+  localStorage.removeItem(UPLOAD_UI_STORAGE_KEY);
 };
 
 const sleep = (ms: number) =>
@@ -35,6 +62,8 @@ interface UploadStoreState {
   resumeFile: (fileId: string) => Promise<void>;
   // 실패 청크만 골라서 재시도
   retryFailedChunks: (fileId: string) => Promise<void>;
+  // 새로고침 후 uploading 상태 파일 자동 복구
+  resumePersistedUploads: () => Promise<void>;
 }
 
 const updateFile = (
@@ -53,6 +82,8 @@ const getById = (
   return files.find((file) => file.id === fileId) ?? null;
 };
 
+const persistedState = readPersistedUploadState();
+
 export const useUploadStore = create<UploadStoreState>((set, get) => {
   // 청크 단위 업로드 + exponential backoff(1s -> 2s -> 4s)
   const uploadChunkWithRetry = async (
@@ -64,12 +95,8 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
 
     while (attempt < MAX_RETRY_ATTEMPTS) {
       const current = getById(get().files, fileId);
-      // paused 또는 failed면 해당 워커 즉시 중단
-      if (
-        !current ||
-        current.status === 'paused' ||
-        current.status === 'failed'
-      ) {
+      // paused면 해당 워커 즉시 중단
+      if (!current || current.status === 'paused') {
         return;
       }
 
@@ -115,7 +142,8 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
           set((state) => ({
             files: updateFile(state.files, fileId, (file) => ({
               ...file,
-              status: 'failed',
+              // 청크 하나가 최종 실패해도 다른 청크 업로드는 계속 진행
+              status: file.status === 'paused' ? 'paused' : 'uploading',
               failedChunkIndexes: Array.from(
                 new Set([...file.failedChunkIndexes, chunkIndex]),
               ),
@@ -126,7 +154,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
             })),
           }));
 
-          throw error;
+          return;
         }
 
         await sleep(backoffMs);
@@ -188,7 +216,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
           break;
         }
 
-        if (current.status === 'paused' || current.status === 'failed') {
+        if (current.status === 'paused') {
           break;
         }
 
@@ -210,15 +238,30 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
         }
 
         const uploadedSet = new Set(current.uploadedChunkIndexes);
+        const failedSet = new Set(current.failedChunkIndexes);
         const pendingChunkIndexes: number[] = [];
 
         for (let index = 0; index < current.chunkCount; index += 1) {
-          if (!uploadedSet.has(index)) {
+          // 이미 성공한 청크와 최종 실패로 분류된 청크는 자동 큐에서 제외
+          if (!uploadedSet.has(index) && !failedSet.has(index)) {
             pendingChunkIndexes.push(index);
           }
         }
 
         if (pendingChunkIndexes.length === 0) {
+          // 더 진행할 청크는 없고 실패 청크가 남아 있으면 최종 failed 처리
+          if (current.failedChunkIndexes.length > 0) {
+            set((state) => ({
+              files: updateFile(state.files, fileId, (file) => ({
+                ...file,
+                status: 'failed',
+                speedBytesPerSec: null,
+                estimatedSecondsRemaining: null,
+              })),
+            }));
+            break;
+          }
+
           continue;
         }
 
@@ -236,11 +279,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
             await uploadChunkWithRetry(fileId, chunkIndex);
 
             const latest = getById(get().files, fileId);
-            if (
-              !latest ||
-              latest.status === 'paused' ||
-              latest.status === 'failed'
-            ) {
+            if (!latest || latest.status === 'paused') {
               break;
             }
           }
@@ -253,7 +292,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
         );
         if (hasFailure) {
           const latest = getById(get().files, fileId);
-          if (latest?.status === 'failed') {
+          if (latest?.status === 'paused') {
             break;
           }
         }
@@ -264,12 +303,13 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
   };
 
   return {
-    files: [],
+    files: persistedState?.files ?? [],
     isSimulationRunning: false,
 
     generateMockFiles: (count = 20) => {
       // 새 파일 세트를 만들 때 이전 localStorage 세션도 같이 초기화
       clearUploadSessions();
+      clearPersistedUploadState();
       const nextFiles = generateMockUploadFiles(count);
       set({ files: nextFiles, isSimulationRunning: false });
       runningFileIds.clear();
@@ -343,6 +383,7 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
 
     resetSimulation: () => {
       clearUploadSessions();
+      clearPersistedUploadState();
       set({ files: [], isSimulationRunning: false });
       runningFileIds.clear();
     },
@@ -427,5 +468,27 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
 
       await runUploadForFile(fileId);
     },
+
+    resumePersistedUploads: async () => {
+      const targets = get().files.filter((file) => file.status === 'uploading');
+      if (targets.length === 0) {
+        return;
+      }
+
+      set({ isSimulationRunning: true });
+
+      await Promise.all(targets.map((file) => runUploadForFile(file.id)));
+
+      const hasUploading = get().files.some(
+        (file) => file.status === 'uploading',
+      );
+      if (!hasUploading) {
+        set({ isSimulationRunning: false });
+      }
+    },
   };
+});
+
+useUploadStore.subscribe((state) => {
+  writePersistedUploadState(state.files);
 });

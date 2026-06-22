@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import './App.css';
 import type { MockUploadFile, UploadStatus } from './types';
 import {
@@ -22,6 +22,13 @@ function App() {
   const pauseFile = useUploadStore((state) => state.pauseFile);
   const resumeFile = useUploadStore((state) => state.resumeFile);
   const retryFailedChunks = useUploadStore((state) => state.retryFailedChunks);
+  const resumePersistedUploads = useUploadStore(
+    (state) => state.resumePersistedUploads,
+  );
+
+  useEffect(() => {
+    void resumePersistedUploads();
+  }, [resumePersistedUploads]);
 
   const summary = useMemo(() => summarizeUploads(files), [files]);
 
