@@ -21,6 +21,7 @@ function App() {
   const startFile = useUploadStore((state) => state.startFile);
   const pauseFile = useUploadStore((state) => state.pauseFile);
   const resumeFile = useUploadStore((state) => state.resumeFile);
+  const retryFailedChunks = useUploadStore((state) => state.retryFailedChunks);
 
   const summary = useMemo(() => summarizeUploads(files), [files]);
 
@@ -149,9 +150,16 @@ function App() {
             <FileRow
               key={item.id}
               item={item}
-              onStart={() => { void startFile(item.id); }}
+              onStart={() => {
+                void startFile(item.id);
+              }}
               onPause={() => pauseFile(item.id)}
-              onResume={() => { void resumeFile(item.id); }}
+              onResume={() => {
+                void resumeFile(item.id);
+              }}
+              onRetry={() => {
+                void retryFailedChunks(item.id);
+              }}
             />
           ))}
           {files.length === 0 && (
@@ -170,9 +178,16 @@ interface FileRowProps {
   onStart: () => void;
   onPause: () => void;
   onResume: () => void;
+  onRetry: () => void;
 }
 
-const FileRow = ({ item, onStart, onPause, onResume }: FileRowProps) => {
+const FileRow = ({
+  item,
+  onStart,
+  onPause,
+  onResume,
+  onRetry,
+}: FileRowProps) => {
   const uploadedChunks = item.uploadedChunkIndexes.length;
   const progress = Math.round((uploadedChunks / item.chunkCount) * 100);
 
@@ -200,10 +215,26 @@ const FileRow = ({ item, onStart, onPause, onResume }: FileRowProps) => {
         <small>{progress}%</small>
       </span>
       <span className='file-controls'>
-        {(item.status === 'pending' || item.status === 'failed') && (
+        {item.status === 'pending' && (
           <button className='file-btn start' onClick={onStart} type='button'>
             시작
           </button>
+        )}
+        {item.status === 'failed' && (
+          <div className='retry-container'>
+            <button className='file-btn start' onClick={onStart} type='button'>
+              처음부터
+            </button>
+            {item.failedChunkIndexes.length > 0 && (
+              <button
+                className='file-btn retry'
+                onClick={onRetry}
+                type='button'
+              >
+                재시도 ({item.failedChunkIndexes.length})
+              </button>
+            )}
+          </div>
         )}
         {item.status === 'uploading' && (
           <button className='file-btn pause' onClick={onPause} type='button'>

@@ -4,6 +4,7 @@ import type { MockUploadFile } from '../types';
 import { generateMockUploadFiles } from '../utils/mockfileGenerator';
 
 const MAX_CONCURRENT_CHUNKS = 3;
+
 const MAX_RETRY_ATTEMPTS = 4;
 const INITIAL_BACKOFF_MS = 1000;
 
@@ -32,6 +33,8 @@ interface UploadStoreState {
   startFile: (fileId: string) => Promise<void>;
   pauseFile: (fileId: string) => void;
   resumeFile: (fileId: string) => Promise<void>;
+  // 실패 청크만 골라서 재시도
+  retryFailedChunks: (fileId: string) => Promise<void>;
 }
 
 const updateFile = (
@@ -62,7 +65,11 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
     while (attempt < MAX_RETRY_ATTEMPTS) {
       const current = getById(get().files, fileId);
       // paused 또는 failed면 해당 워커 즉시 중단
-      if (!current || current.status === 'paused' || current.status === 'failed') {
+      if (
+        !current ||
+        current.status === 'paused' ||
+        current.status === 'failed'
+      ) {
         return;
       }
 
@@ -342,7 +349,11 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
 
     startFile: async (fileId: string) => {
       const target = getById(get().files, fileId);
-      if (!target || target.status === 'completed' || target.status === 'uploading') {
+      if (
+        !target ||
+        target.status === 'completed' ||
+        target.status === 'uploading'
+      ) {
         return;
       }
 
@@ -383,6 +394,35 @@ export const useUploadStore = create<UploadStoreState>((set, get) => {
           ...file,
           status: 'uploading',
         })),
+      }));
+
+      await runUploadForFile(fileId);
+    },
+
+    retryFailedChunks: async (fileId: string) => {
+      const target = getById(get().files, fileId);
+      // 실패 청크가 없으면 아무것도 하지 않음
+      if (!target || target.failedChunkIndexes.length === 0) {
+        return;
+      }
+
+      // 실패 청크를 pending 상태로 되돌리고 uploading으로 전환
+      set((state) => ({
+        files: updateFile(state.files, fileId, (file) => {
+          const retriedSet = new Set(file.failedChunkIndexes);
+          return {
+            ...file,
+            status: 'uploading',
+            // 실패했던 청크를 업로드 목록에서 제거해 재업로드 대상으로 만듦
+            uploadedChunkIndexes: file.uploadedChunkIndexes.filter(
+              (idx) => !retriedSet.has(idx),
+            ),
+            failedChunkIndexes: [],
+            lastError: null,
+            speedBytesPerSec: null,
+            estimatedSecondsRemaining: null,
+          };
+        }),
       }));
 
       await runUploadForFile(fileId);

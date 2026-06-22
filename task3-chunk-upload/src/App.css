@@ -212,7 +212,14 @@
   gap: 4px;
 }
 
+.retry-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
 .file-btn {
+  width: 100%;
   border: 1px solid;
   border-radius: 6px;
   font-size: 11px;
@@ -235,6 +242,11 @@
 .file-btn.resume {
   border-color: #166534;
   color: #166534;
+}
+
+.file-btn.retry {
+  border-color: #7c3aed;
+  color: #7c3aed;
 }
 
 @media (max-width: 1024px) {
