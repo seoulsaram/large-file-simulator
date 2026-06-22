@@ -1,6 +1,5 @@
 ![screenshot](public/screenshot.png)
 
-
 # Task 1: 멀티 파일 업로드 큐 시스템
 
 React + TypeScript + Zustand + MSW 기반으로 구현한 업로드 큐 웹페이지입니다.
@@ -43,7 +42,12 @@ Non-Reactive Control Map: 일시정지/취소 요청은 Zustand 스토어에 매
 
 ```bash
 npm install
+
+# 개발 모드로 실행
 npm run dev
+
+# 빌드 결과물 실행
+npm run preview
 ```
 
 루트에서 실행한다면 다음 명령도 사용할 수 있습니다.
