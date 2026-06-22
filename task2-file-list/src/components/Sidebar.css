@@ -1,7 +1,7 @@
 /* 사이드바 전체 틀 고정 */
 .sidebar-container {
   min-width: 300px;
-  height: 100vh;
+  height: 100%;
   border-right: 1px solid #e5e7eb;
   display: flex;
   flex-direction: column;
