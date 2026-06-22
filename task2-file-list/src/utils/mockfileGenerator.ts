@@ -1,6 +1,13 @@
 import type { FileNode, FileSystemMap, NodeType } from '../types';
 
-const FILE_TYPES: NodeType[] = ['image', 'document', 'video', 'archive'];
+// FILE_TYPES 타입을 명확히 제한하여 아래 반복문에서의 불필요한 타입 단언(as)을 제거합니다.
+const FILE_TYPES: Exclude<NodeType, 'folder'>[] = [
+  'image',
+  'document',
+  'video',
+  'archive',
+];
+
 const EXTENSIONS: Record<Exclude<NodeType, 'folder'>, string[]> = {
   image: ['jpg', 'png', 'gif', 'webp'],
   document: ['pdf', 'docx', 'xlsx', 'txt'],
@@ -57,7 +64,15 @@ export const generateMockFileSystem = (totalCount = 5050): FileSystemMap => {
     };
 
     fileSystem[id] = folderNode;
-    fileSystem[parentId].childrenIds?.push(id);
+
+    const parentNode = fileSystem[parentId];
+    if (parentNode) {
+      if (!parentNode.childrenIds) {
+        parentNode.childrenIds = [];
+      }
+      parentNode.childrenIds.push(id);
+    }
+
     foldersByDepth[depth].push(id);
   }
 
@@ -70,7 +85,7 @@ export const generateMockFileSystem = (totalCount = 5050): FileSystemMap => {
     const id = `file_${currentIdCounter++}`;
     const parentId = getRandomElem(allFolderIds);
     const type = getRandomElem(FILE_TYPES);
-    const ext = getRandomElem(EXTENSIONS[type as Exclude<NodeType, 'folder'>]);
+    const ext = getRandomElem(EXTENSIONS[type]); // 타입 최적화로 'as' 단언 제거
 
     const fileNode: FileNode = {
       id,
@@ -82,7 +97,14 @@ export const generateMockFileSystem = (totalCount = 5050): FileSystemMap => {
     };
 
     fileSystem[id] = fileNode;
-    fileSystem[parentId].childrenIds?.push(id);
+
+    const parentNode = fileSystem[parentId];
+    if (parentNode) {
+      if (!parentNode.childrenIds) {
+        parentNode.childrenIds = [];
+      }
+      parentNode.childrenIds.push(id);
+    }
   }
 
   return fileSystem;

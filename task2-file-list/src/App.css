@@ -7,8 +7,15 @@
 }
 
 .section {
-  padding: 16px;
   border: 1px solid var(--border);
   border-radius: 8px;
   text-align: left;
+}
+
+.main-content {
+  display: flex;
+}
+
+.content-area {
+  width: 100%;
 }

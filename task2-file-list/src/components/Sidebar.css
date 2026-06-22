@@ -1,0 +1,88 @@
+/* 사이드바 전체 틀 고정 */
+.sidebar-container {
+  min-width: 300px;
+  height: 100vh;
+  border-right: 1px solid #e5e7eb;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+/* 상단 헤더 영역 고정 */
+.sidebar-header {
+  height: 56px;
+  padding: 16px;
+  font-weight: bold;
+  border-bottom: 1px solid #e5e7eb;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+/* 리스트 영역 wrapper */
+.sidebar-list-wrapper {
+  flex: 1;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* 각 아이템 행(Row) 스타일 */
+.sidebar-row {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+  box-sizing: border-box;
+}
+
+.sidebar-row.selected {
+  background-color: #e0f2fe;
+  border-left: 4px solid #0284c7;
+  font-weight: bold;
+}
+
+.sidebar-row.unselected {
+  background-color: transparent;
+  border-left: 4px solid transparent;
+}
+
+/* 폴더 열기/닫기 화살표 버튼 */
+.sidebar-toggle-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: transform 0.1s ease;
+}
+
+.sidebar-toggle-btn.expanded {
+  transform: rotate(90deg);
+}
+
+.sidebar-toggle-btn.collapsed {
+  transform: rotate(0deg);
+}
+
+.sidebar-spacer {
+  width: 20px;
+  flex-shrink: 0;
+}
+
+.sidebar-icon {
+  margin-right: 6px;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.sidebar-node-name {
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 8px;
+}
