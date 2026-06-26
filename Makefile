@@ -23,7 +23,7 @@ install:
 run1:
 	@echo "Previewing Task 1: Upload Queue..."
 	@if [ -d "task1-upload-queue" ] && [ -f "task1-upload-queue/package.json" ]; then \
-		cd task1-upload-queue && npm run build && npm run preview; \
+		cd task1-upload-queue && npm run build && npm run dev; \
 	else \
 		echo "Task 1 not initialized yet. Run 'npm create vite@latest' in task1-upload-queue/"; \
 	fi
@@ -41,7 +41,7 @@ run2:
 run3:
 	@echo "Previewing Task 3: Chunk Upload..."
 	@if [ -d "task3-chunk-upload" ] && [ -f "task3-chunk-upload/package.json" ]; then \
-		cd task3-chunk-upload && npm run build && npm run preview; \
+		cd task3-chunk-upload && npm run build && npm run dev; \
 	else \
 		echo "Task 3 not initialized yet. Run 'npm create vite@latest' in task3-chunk-upload/"; \
 	fi
