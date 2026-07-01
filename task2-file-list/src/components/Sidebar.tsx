@@ -125,14 +125,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectFolder,
   onMoveItems,
 }) => {
+  //열려있는 폴더들의 id목록
   const [expandedIds, setExpandedIds] = useState<string[]>(['root']);
+  //사이드바 리스트 감싸는 박스의 DOM엘리먼트 실측용 레퍼런스
   const listWrapperRef = useRef<HTMLDivElement | null>(null);
+  //가상 스크롤 뷰포트에 지정해 줄 사이드바의 실시간 높이 상태
   const [listHeight, setListHeight] = useState(0);
   const [draggingIds, setDraggingIds] = useState<string[]>([]);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const dropTargetRef = useRef<string | null>(null);
   const lastSelectedIdRef = useRef<string | null>(null);
 
+  //브라우저 창 크기가 바뀌거나 레이아웃이 변할 때, 사이드바 목록 영역의 실제 높이를 감지
+  //listHeight를 실시간 갱신합니다. 가상 스크롤 박스가 찌그러지지 않고 꽉 차게 만드는 기법
   useLayoutEffect(() => {
     const measureHeight = () => {
       const nextHeight = listWrapperRef.current?.clientHeight ?? 0;
@@ -149,6 +154,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => resizeObserver.disconnect();
   }, []);
 
+  /* 
+  트리 평탄화.
+  대규모 계층 구조(Tree) 데이터는 가상 사크롤을 바로 적용할 수 없음
+  flattenTree 함수를 통해 트리 구조를 깊이 우선 탐색(DFS)으로 순회하며, 펼쳐진 폴더만 하위 노드를 포함하도록 평탄화하여 1차원 배열로 변환
+  이 배열을 기반으로 react-window의 FixedSizeList에 전달하여 가상 스크롤링을 구현
+  펼쳐진 폴더만 하위 노드를 포함하도록 필터링하여 렌더링 성능 최적화
+  */
   const visibleNodes = useMemo(() => {
     return flattenTree('root', fileSystem, expandedIds);
   }, [fileSystem, expandedIds]);

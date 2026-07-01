@@ -25,6 +25,7 @@ const ensureOk = async (response: Response) => {
   }
 };
 
+// HTTP 헤더 읽는 함수
 const readNumberHeader = (
   response: Response,
   key: string,
@@ -50,6 +51,7 @@ const readOptionalNumberHeader = (response: Response, key: string) => {
 };
 
 export const uploadApi = {
+  //업로드 시작 요청
   async startUpload(file: File): Promise<UploadStartResult> {
     const body = new FormData();
     body.append('file', file);
@@ -59,7 +61,10 @@ export const uploadApi = {
       body,
     });
 
+    //에러 났는지 검사
     await ensureOk(response);
+
+    //서버가 발급해준 새로운, 혹은 기존 업로드 세션 JSON데이터를 가져옴
     const session = (await response.json()) as UploadSession;
 
     return {
@@ -75,6 +80,7 @@ export const uploadApi = {
     };
   },
 
+  //업로드 일시정지
   async pauseUpload(id: string) {
     const response = await fetch(`/api/upload/${id}/pause`, {
       method: 'POST',
@@ -83,6 +89,7 @@ export const uploadApi = {
     await ensureOk(response);
   },
 
+  //업로드 재개
   async resumeUpload(id: string) {
     const response = await fetch(`/api/upload/${id}/resume`, {
       method: 'POST',
@@ -91,6 +98,7 @@ export const uploadApi = {
     await ensureOk(response);
   },
 
+  //업로드 취소
   async cancelUpload(id: string) {
     const response = await fetch(`/api/upload/${id}`, {
       method: 'DELETE',
@@ -99,6 +107,10 @@ export const uploadApi = {
     await ensureOk(response);
   },
 
+  //실시간 진행 상태 조회
+  //네트워크가 끊겼다 붙었거나 페이지를 새로고침했을 때,
+  //현재 서버쪽에 이 파일 조각들이 어디까지 올라가 있나요? 질문하기 위해 GET요청을 보내
+  //전체 스냅샷 데이터를 리턴받음
   async getUploadStatus(id: string): Promise<UploadStatusSnapshot> {
     const response = await fetch(`/api/upload/${id}/status`, {
       method: 'GET',
@@ -108,15 +120,18 @@ export const uploadApi = {
     return (await response.json()) as UploadStatusSnapshot;
   },
 
+  //청크 업로드
   async uploadChunk(
-    id: string,
+    id: string, //세션 아이디
     chunkIndex: number,
     chunk: Blob,
   ): Promise<UploadChunkResult> {
+    //잘게 쪼개진 데이터 조각(Blob)과 해당 조각의 번호를 FormData에 담음
     const body = new FormData();
     body.append('chunk', chunk);
     body.append('chunkIndex', String(chunkIndex));
 
+    //세션 아이디와 현재 조각 번호를 명시한 뒤 put메서드를 이용해 해당 데이터를 보냄
     const response = await fetch(`/api/upload/${id}/chunks/${chunkIndex}`, {
       method: 'PUT',
       body,

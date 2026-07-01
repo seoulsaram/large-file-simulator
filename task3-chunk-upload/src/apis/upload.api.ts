@@ -47,6 +47,7 @@ const asJson = async <T>(response: Response): Promise<T> => {
 
 export const uploadApi = {
   // 업로드 세션 초기화
+  // 파일 정보를 보내 서버에 업로드 세션을 개설하거나, 기존에 올리다 멈춘 기록이 있다면 복원된 정보를 받아옴
   init: async (payload: UploadInitRequest): Promise<UploadInitResponse> => {
     const response = await fetch('/api/upload/init', {
       method: 'POST',

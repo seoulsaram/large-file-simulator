@@ -18,6 +18,6 @@ export interface UploadQueueItem extends QueueFileInput {
   autoRetryCount: number; //자동 재시도 횟수 (네트워크 오류 등으로 인한 실패 시)
   totalAttempts: number; //총 업로드 시도 횟수 (자동 재시도 포함)
   errorMessage?: string; //업로드 실패 시 에러 메시지
-  baseDelayMsPerMb: number;
+  baseDelayMsPerMb: number; //업로드 지연시간 (파일 크기 1MB당 지연 시간)
   failAtRatio: number | null;
 }

@@ -13,7 +13,10 @@ export const BreadCrumbNav: React.FC<BreadCrumbNavProps> = ({
   currentFolderId,
   onSelectFolder,
 }) => {
-  // 현재 폴더 ID를 기준으로 최상위 루트까지 역추적하여 경로 배열 생성
+  /* 
+  현재 폴더 ID를 기준으로 최상위 루트까지 역추적하여 경로 배열 생성
+  fileSystem이나 currentFolderId가 바뀔 때만 경로를 새롭게 계산하도록 useMemo로 감싸 최적화
+   */
   const pathNodes = useMemo<FileNode[]>(() => {
     const path: FileNode[] = [];
     let currentId: string | null = currentFolderId;
